@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2024", "module": "NodeNext", "strict": true,
+    "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true,
+    "jsx": "react-jsx", "erasableSyntaxOnly": true, "types": ["node"]
+  },
+  "include": ["src", "test", "desktop", "ui"]
+}

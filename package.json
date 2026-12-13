@@ -1,0 +1,67 @@
+{
+  "name": "dolphin",
+  "private": true,
+  "version": "0.1.0-alpha.3",
+  "description": "Local personal assistant powered by Pi Durable",
+  "author": "Dolphin contributors",
+  "main": "dist/desktop/entry.cjs",
+  "build": {
+    "appId": "local.dolphin.assistant",
+    "productName": "Dolphin",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/desktop/**",
+      "dist/src/**",
+      "dist/ui/**",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.desktop.json && vite build ui --base ./ --outDir ../dist/ui --emptyOutDir",
+    "installer": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "start": "npm run build && electron dist/desktop/entry.cjs",
+    "smoke": "npm run build && node desktop/smoke.mjs",
+    "dolphin": "node src/cli.ts",
+    "test": "vitest run --dir test",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "cron-parser": "5.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.0",
+    "typescript": "^5.9",
+    "vite": "8.4.2",
+    "vitest": "^4"
+  }
+}

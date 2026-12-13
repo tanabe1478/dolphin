@@ -1,0 +1,24 @@
+node_modules/
+dist/
+release/
+upstream/
+.pi/
+.env
+.env.*
+*.sqlite*
+
+# Local runtime state, private integrations and credentials
+.dolphin/
+bots/
+mcp.json
+automations.json
+connectors.enc
+**/SOUL.md
+**/MEMORY.md
+credentials*.json
+client_secret*.json
+auth.json
+*.pem
+*.key
+*.log
+*.tmp

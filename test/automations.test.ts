@@ -1,0 +1,143 @@
+import { createHmac } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import { expect, test, vi } from 'vitest';
+import { openDolphin } from '../src/dolphin.ts';
+import { webhookServer } from '../src/webhook.ts';
+
+async function fixture() {
+  const base = await mkdtemp(join(tmpdir(), 'dolphin-auto-'));
+  const models = createModels();
+  const faux = fauxProvider();
+  models.setProvider(faux.provider);
+  const reply = vi.fn(() => fauxAssistantMessage('answer'));
+  faux.setResponses(Array(10).fill(reply));
+  const app = await openDolphin(base, models);
+  try { await app.create('demo', `${faux.getModel().provider}/${faux.getModel().id}`, 'demo'); }
+  finally { await app.close(); }
+  const open = () => openDolphin(base, models, 'tick');
+  const tick = async () => {
+    const host = await open();
+    try { return await host.tick(); } finally { await host.close(); }
+  };
+  const write = (name: string, data: unknown) => writeFile(join(base, name), JSON.stringify(data));
+  return { base, open, tick, write, reply, faux, models };
+}
+
+test('cron coalesces downtime; a watch only wakes the bot after a change', async () => {
+  const { base, tick, write, reply, open } = await fixture();
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.parse('2030-01-01T08:58:30+09:00');
+  try {
+    clock.mockReturnValue(start);
+    await write('mcp.json', { mcpServers: { local: { command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mcp.mjs', import.meta.url))], allow: { demo: ['latest'] } } } });
+    await write('automations.json', [
+      { type: 'cron', id: 'daily', bot: 'demo', prompt: 'daily', cron: '0 9 * * *', timezone: 'Asia/Tokyo' },
+      { type: 'watch', id: 'check', bot: 'demo', prompt: 'check', cron: '* * * * *', server: 'local', tool: 'latest', path: ['0', 'text'] },
+    ]);
+    await write('sample.txt', 'initial');
+    expect(await tick()).toEqual({ active: false, at: start + 30000 });
+    clock.mockReturnValue(start + 60000);
+    expect(await tick()).toEqual({ active: false, at: start + 90000 });
+    expect(reply).not.toHaveBeenCalled();
+    clock.mockReturnValue(start + 90000);
+    await tick();
+    expect(reply).toHaveBeenCalledTimes(1);
+    await write('sample.txt', 'changed');
+    clock.mockReturnValue(start + 150000);
+    await tick();
+    await tick();
+    expect(reply).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(start + 3 * 86400000);
+    await tick();
+    expect(reply).toHaveBeenCalledTimes(3);
+    const reader = await open();
+    try { expect((await reader.runs()).map(run => run.rule)).toEqual(['daily', 'check', 'daily']); }
+    finally { await reader.close(); }
+  } finally { clock.mockRestore(); await rm(base, { recursive: true, force: true }); }
+}, 20000);
+
+test('chat manages its own cron across restarts; automated turns cannot change it', async () => {
+  const { base, tick, faux, models, open } = await fixture();
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.parse('2030-01-01T00:00:00Z');
+  const rule = { id: 'daily', type: 'cron', prompt: 'report', cron: '1 0 * * *', timezone: 'UTC' };
+  const tools: string[] = [];
+  function respond(args: Record<string, string>) {
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall('automation', args)], { stopReason: 'toolUse' }),
+      req => { tools.push(JSON.stringify(req.messages.at(-1))); return fauxAssistantMessage('ok'); },
+    ]);
+  }
+  async function chat(action: string, params = {}, bot = 'demo') {
+    const app = await openDolphin(base, models);
+    try {
+      respond({ action, ...params });
+      await app.chat(bot, action, `request-${tools.length}`);
+      return tools.at(-1);
+    } finally { await app.close(); }
+  }
+  try {
+    clock.mockReturnValue(start);
+    const setup = await openDolphin(base, models);
+    try { await setup.create('other', `${faux.getModel().provider}/${faux.getModel().id}`, 'other'); }
+    finally { await setup.close(); }
+    expect(await chat('create', rule)).toContain('2030-01-01T00:01:00');
+    expect(await chat('list')).toContain('daily');
+    expect(await chat('list', {}, 'other')).not.toContain('daily');
+    expect(await chat('pause', { id: 'daily' }, 'other')).toContain('unavailable');
+    expect(await chat('update', { ...rule, cron: '2 0 * * *' })).toContain('2030-01-01T00:02:00');
+    expect(await tick()).toMatchObject({ at: start + 120000 });
+    const desktop = await open();
+    try {
+      expect(await desktop.rules('demo')).toMatchObject([{ id: 'daily', editable: true, enabled: true }]);
+      await expect(desktop.setEnabled('other', 'daily', false)).rejects.toThrow('見つかりません');
+      await desktop.setEnabled('demo', 'daily', false);
+      expect(await desktop.rules('demo')).toMatchObject([{ enabled: false }]);
+      await desktop.setEnabled('demo', 'daily', true);
+    } finally { await desktop.close(); }
+    await chat('pause', { id: 'daily' });
+    expect((await tick()).at).toBeUndefined();
+    await chat('resume', { id: 'daily' });
+    clock.mockReturnValue(start + 120000);
+    respond({ action: 'pause', id: 'daily' });
+    expect(await tick()).toMatchObject({ at: start + 120000 + 86400000 });
+    expect(tools.at(-1)).toContain('Direct chat required');
+    expect((await tick()).at).toBe(start + 120000 + 86400000);
+  } finally { clock.mockRestore(); await rm(base, { recursive: true, force: true }); }
+}, 15000);
+
+test('signed webhook rejects forgery, stale messages and repeated delivery across reopen', async () => {
+  const { base, open, write, reply } = await fixture();
+  await write('automations.json', [{ type: 'webhook', id: 'ready', bot: 'demo', prompt: 'check' }]);
+  const secret = 'test'.repeat(10);
+  let finished = Promise.resolve();
+  const server = webhookServer(secret, async (rule, id, accepted) => {
+    const host = await open();
+    const work = host.webhook(rule, id, accepted).finally(() => host.close());
+    finished = work.then(() => {});
+    return work;
+  });
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+    const send = async (key: string, timestamp = Date.now()) => {
+      const body = JSON.stringify({ rule: 'ready', id: 'event-1', timestamp });
+      const signature = createHmac('sha256', key).update(body).digest('hex');
+      const res = await fetch(`http://127.0.0.1:${address.port}/events`, { method: 'POST', body, headers: { 'x-dolphin-signature': signature } });
+      await finished;
+      return res;
+    };
+    expect((await send('wrong')).status).toBe(401);
+    expect((await send(secret, 0)).status).toBe(401);
+    expect(reply).not.toHaveBeenCalled();
+    expect(await (await send(secret)).json()).toMatchObject({ duplicate: false });
+    expect(await (await send(secret)).json()).toMatchObject({ duplicate: true });
+    expect(reply).toHaveBeenCalledTimes(1);
+  } finally { server.close(); await rm(base, { recursive: true, force: true }); }
+});
