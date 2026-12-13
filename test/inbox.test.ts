@@ -30,7 +30,7 @@ test('desktop chat can answer while a separate worker is waiting', async () => {
   } finally { resume.resolve(); await app.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('proposals require approval and worker results survive reopen without entering Home', async () => {
+test('approval is bot-scoped; unverified reports reach only the owning Home once across reopen', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dolphin-inbox-'));
   const models = createModels();
   const faux = fauxProvider();
@@ -52,8 +52,13 @@ test('proposals require approval and worker results survive reopen without enter
     const items = await app.inbox();
     expect(items).toHaveLength(3);
     expect((await app.settings('alpha')).memory).not.toContain('likes tea');
-    for (const i of items) await app.decide(i.id, i.text !== 'reject this');
-    await expect(app.decide(items[0].id, true)).rejects.toThrow('承認待ち');
+    await app.create('beta', `${faux.getModel().provider}/${faux.getModel().id}`, 'other');
+    for (const i of items) {
+      await expect(app.decide('beta', i.id, true)).rejects.toThrow('承認待ち');
+      await expect(app.decide('beta', i.id, false)).rejects.toThrow('承認待ち');
+      await app.decide('alpha', i.id, i.text !== 'reject this');
+    }
+    await expect(app.decide('alpha', items[0].id, true)).rejects.toThrow('承認待ち');
     await app.close();
     app = await openDolphin(dir, models, 'tick');
     await app.tick();
@@ -62,11 +67,15 @@ test('proposals require approval and worker results survive reopen without enter
     expect(workerPrompt).not.toMatch(/home only|reject this/);
     await app.close();
     app = await openDolphin(dir, models);
-    expect((await app.inbox()).find(i => i.kind === 'worker')).toMatchObject({ status: 'done', result: 'worker result' });
-    expect(JSON.stringify(await app.history('alpha'))).not.toContain('worker result');
+    expect((await app.inbox()).find(i => i.kind === 'worker')).toMatchObject({ status: 'unverified', result: 'worker result' });
+    expect((await app.history('alpha')).filter(m => m.text.includes('worker result'))).toHaveLength(1);
+    expect(await app.history('beta')).toEqual([]);
     await app.automaticMemory('alpha', true);
     faux.setResponses([
-      fauxAssistantMessage([fauxToolCall('propose', { kind: 'memory', text: 'likes coffee' })], { stopReason: 'toolUse' }),
+      request => {
+        expect(JSON.stringify(request.messages)).toContain('worker result');
+        return fauxAssistantMessage([fauxToolCall('propose', { kind: 'memory', text: 'likes coffee' })], { stopReason: 'toolUse' });
+      },
       fauxAssistantMessage('ok'),
     ]);
     await app.chat('alpha', 'coffee', 'second');

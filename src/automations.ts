@@ -132,7 +132,7 @@ export function automationTool(base: string, allowed: Allowed) {
 }
 
 export function automations(base: string, root: Conversation, homeOf: (bot: string) => Promise<Conversation>,
-  probe: (bot: string, server: string, tool: string, args: unknown) => Promise<unknown>, allowed: Allowed) {
+  probe: (bot: string, server: string, tool: string, args: unknown) => Promise<unknown>, allowed: Allowed, workerBusy: (tx: Tx, bot: string) => Promise<boolean>) {
   async function active() {
     const file = await load(base);
     const managed = await root.commit(async tx => (await tx.doc(Managed, root.id)).rules.map(r => ({ ...r })), ctx);
@@ -143,6 +143,7 @@ export function automations(base: string, root: Conversation, homeOf: (bot: stri
     const requestId = `auto:${rule.id}:${key}`;
     const previous = await tx.submissionByRequest(home.id, requestId);
     if (previous) return { duplicate: true, submission: previous.id };
+    if (await workerBusy(tx, rule.bot)) throw new Error('Worker active; retry webhook later');
     const submission = await home.admit(tx, { type: 'input', content: rule.prompt, requestId });
     const state = await tx.doc(AutomationState, root.id);
     state.runs.unshift({ rule: rule.id, bot: rule.bot, at: Date.now(), submission });
@@ -193,6 +194,7 @@ export function automations(base: string, root: Conversation, homeOf: (bot: stri
           const home = await homeOf(rule.bot);
           const prior = cursors.find(c => c.key === key);
           if (prior && prior.next > now) { next = Math.min(next, prior.next); continue; }
+          if (prior && await root.commit(tx => workerBusy(tx, rule.bot), ctx)) { next = Math.min(next, now + 2000); continue; }
           const cursor: Cursor = { key, next: nextTime(rule, now) };
           let fire = Boolean(prior);
           if (rule.type === 'watch') {

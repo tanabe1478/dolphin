@@ -1,3 +1,5 @@
+import { avatar, chooseAvatar, saveAvatar } from './avatar.ts';
+import { startup } from './startup.ts';
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -21,9 +23,9 @@ type Core = Awaited<ReturnType<typeof openDolphin>>;
 type Work<T> = (core: Core) => Promise<T>;
 let active: { core: Promise<Core>; readers: Promise<void>[] } | undefined;
 
-// Allow reads and Home submissions during background work, never concurrent configuration writes.
-function interact<T>(work: Work<T>) {
-  if (!active || quitting) return useCore(work);
+// Only share reads, Home operations and transactional updates. File settings stay serialized.
+function interact<T>(work: Work<T>, share = false) {
+  if (!active || quitting) return useCore(work, share);
   const result = active.core.then(work);
   active.readers.push(result.then(() => {}, () => {}));
   return result;
@@ -42,8 +44,9 @@ function useCore<T>(work: Work<T>, tick = false) {
       core = await opening;
       return await work(core);
     } finally {
+      // A second chat can outlive the first; keep accepting controls and other Bot turns until all settle.
+      while (readers.length) await Promise.all(readers.splice(0));
       active = undefined;
-      await Promise.all(readers);
       try { await core?.close(); } finally { await (await runtime).settleCredentialWrites(); }
     }
   });
@@ -65,31 +68,72 @@ async function start() {
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, done) => done(false));
   const id = z.string().min(1).max(48);
   const text = z.string().trim().min(1).max(64000);
+  // Keep only the selected, normalized PNG in the main process until creation.
+  let draftAvatar: { token: string; png: Buffer } | undefined;
   const handlers = {
     startup: (enabled: unknown) => {
-      if (process.platform !== 'win32' || !app.isPackaged) return null;
-      const settings = { path: process.execPath, args: ['--tray'], name: 'Dolphin' };
-      if (enabled !== undefined) app.setLoginItemSettings({ ...settings, openAtLogin: z.boolean().parse(enabled) });
-      return app.getLoginItemSettings(settings).openAtLogin;
+      if (process.platform !== 'win32' || !app.isPackaged) return 'unsupported';
+      return startup(app, process.execPath, z.boolean().optional().parse(enabled));
     },
-    automaticMemory: (bot: unknown, enabled: unknown) => useCore(core => core.automaticMemory(id.parse(bot), z.boolean().optional().parse(enabled))),
+    approvalMode: (bot: unknown, mode: unknown) => interact(core => core.approvalMode(id.parse(bot), z.enum(['ask', 'memory', 'worker', 'both']).optional().parse(mode))),
     inbox: () => interact(core => core.inbox()),
-    worker: async (bot: unknown, prompt: unknown) => {
-      const key = await useCore(core => core.worker(id.parse(bot), text.parse(prompt)));
+    controlJob: async (bot: unknown, key: unknown, action: unknown, decision: unknown) => {
+      const response = z.object({ batch: z.int().nonnegative(), answer: text.max(2000), deferKey: z.string().optional(), releaseKey: z.string().optional() }).optional().parse(decision);
+      await interact(core => core.controlJob(id.parse(bot), z.uuid().parse(key), z.enum(['pause', 'resume', 'cancel']).parse(action), response));
       setTimeout(poll, 300);
-      return key;
     },
-    decide: async (key: unknown, approve: unknown) => {
-      await useCore(core => core.decide(z.uuid().parse(key), z.boolean().parse(approve)));
-      if (approve) setTimeout(poll, 300);
+    decide: async (bot: unknown, key: unknown, approve: unknown, separate: unknown) => {
+      await interact(core => core.decide(id.parse(bot), z.uuid().parse(key), z.boolean().parse(approve), z.array(z.uuid()).optional().parse(separate)));
+      setTimeout(poll, 100);
     },
-    list: () => interact(core => core.list()),
+    list: () => interact(async core => Promise.all((await core.list()).map(async bot => ({ ...bot, avatar: await avatar(base, bot.id) })))),
+    avatar: async (bot: unknown, reset: unknown) => {
+      const target = id.parse(bot);
+      const data = z.boolean().parse(reset) ? null : await chooseAvatar(win);
+      if (data === undefined) return false;
+      await useCore(async core => {
+        const record = (await core.list()).find(b => b.id === target);
+        if (!record) throw new Error('Bot が見つかりません。');
+        await saveAvatar(base, record.id, data);
+      });
+      return true;
+    },
     runs: () => interact(core => core.runs()),
     history: (bot: unknown) => interact(core => core.history(id.parse(bot))),
-    create: (name: unknown, model: unknown, purpose: unknown) => useCore(core => core.createNamed(z.string().parse(name), text.parse(model), text.parse(purpose))),
+    handoff: async (bot: unknown, key: unknown, target: unknown, batch: unknown) => {
+      await interact(core => core.handoff(id.parse(bot), z.uuid().parse(key), id.parse(target), z.int().nonnegative().parse(batch)));
+      setTimeout(poll, 100);
+    },
+    groups: () => interact(core => core.groups()),
+    createGroup: (title: unknown, bots: unknown) => interact(core => core.createGroup(text.max(80).parse(title), z.array(id).max(8).parse(bots))),
+    groupHistory: (room: unknown) => interact(core => core.groupHistory(z.uuid().parse(room))),
+    postGroup: async (room: unknown, message: unknown, mentions: unknown, request: unknown) => {
+      await interact(core => core.postGroup(z.uuid().parse(room), text.max(16000).parse(message), z.array(id).max(8).parse(mentions), z.uuid().parse(request)));
+      setTimeout(poll, 50);
+    },
+    createThread: (bot: unknown, title: unknown) => interact(core => core.createThread(id.parse(bot), text.max(80).parse(title))),
+    timeline: (bot: unknown, thread: unknown) => interact(core => core.timeline(id.parse(bot), z.uuid().optional().parse(thread))),
+    jobTrace: (bot: unknown, key: unknown, batch: unknown) => interact(core => core.jobTrace(id.parse(bot), z.uuid().parse(key), z.int().positive().optional().parse(batch))),
+    guideJob: (bot: unknown, key: unknown, message: unknown) => interact(core => core.guideJob(id.parse(bot), z.uuid().parse(key), text.parse(message))),
+    stopChat: (bot: unknown, thread: unknown) => interact(core => core.stopChat(id.parse(bot), z.uuid().optional().parse(thread))),
+    chooseDraftAvatar: async () => {
+      const png = await chooseAvatar(win);
+      if (!png) return;
+      draftAvatar = { token: randomUUID(), png };
+      return { token: draftAvatar.token, preview: `data:image/png;base64,${png.toString('base64')}` };
+    },
+    create: async (name: unknown, model: unknown, purpose: unknown, token: unknown) => {
+      const selected = token === undefined ? undefined : draftAvatar;
+      if (token !== undefined && (!selected || selected.token !== token)) throw new Error('アイコンを選び直してください。');
+      const bot = await useCore(core => core.createNamed(z.string().parse(name), text.parse(model), text.parse(purpose), selected?.png));
+      draftAvatar = undefined;
+      return bot;
+    },
     settings: (bot: unknown) => useCore(core => core.settings(id.parse(bot))),
-    saveSetting: (bot: unknown, field: unknown, previous: unknown, value: unknown) => useCore(core =>
-      core.saveSetting(id.parse(bot), z.enum(['displayName', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value))),
+    saveSetting: (bot: unknown, field: unknown, previous: unknown, value: unknown) => {
+      const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
+      return field === 'model' ? interact(save) : useCore(save);
+    },
     connections: (bot: unknown) => services.status(id.parse(bot)),
     connect: async (bot: unknown, input: unknown) => {
       const target = id.parse(bot);
@@ -120,16 +164,18 @@ async function start() {
     setEnabled: (bot: unknown, rule: unknown, enabled: unknown) => useCore(core =>
       core.setEnabled(id.parse(bot), z.string().max(64).parse(rule), z.boolean().parse(enabled))),
     mcpTools: (bot: unknown) => useCore(core => core.mcpTools(id.parse(bot))),
-    chat: (bot: unknown, message: unknown, request: unknown) => {
+    chat: async (bot: unknown, message: unknown, request: unknown, delivery: unknown, thread: unknown) => {
       const key = z.uuid().parse(request);
-      return interact(core => core.chat(id.parse(bot), text.parse(message), randomUUID(), progress => {
+      const answer = await interact(core => core.chat(id.parse(bot), text.parse(message), randomUUID(), progress => {
         if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
-      }));
+      }, z.enum(['followUp', 'steer']).parse(delivery), z.uuid().optional().parse(thread)), true);
+      if (answer) setTimeout(poll, 200);
+      return answer;
     },
     models: async () => {
       const models = await ModelRuntime.create();
       try {
-        return models.getModels().map(m => `${m.provider}/${m.id}`).sort((a, b) =>
+        return models.getAvailableSnapshot().map(m => `${m.provider}/${m.id}`).sort((a, b) =>
           Number(b.startsWith('openai-codex/')) - Number(a.startsWith('openai-codex/')));
       } finally { await models.settleCredentialWrites(); }
     },
@@ -148,27 +194,29 @@ async function start() {
   await win.loadURL(url);
 
   let ticking = false;
+  let pollAgain = false;
   async function poll() {
-    if (quitting || ticking) return;
+    if (quitting) return;
+    if (ticking) { pollAgain = true; return; }
     ticking = true;
     clearTimeout(timer);
     let delay = 60000;
     let error = '';
     try {
-      const { wake, completed } = await useCore(async core => {
+      const { wake, completed } = await interact(async core => {
         const before = new Set((await core.runs()).filter(r => r.status === 'done').map(r => r.submission));
-        const workers = new Set((await core.inbox()).filter(i => i.status === 'done').map(i => i.id));
-        const wake = await core.tick();
+        const workers = new Map((await core.inbox()).map(i => [i.id, i.log?.length ?? 0]));
+        const wake = await core.tick(() => { if (!win.isDestroyed()) win.webContents.send('tick', ''); });
         const completed = [
           ...(await core.runs()).filter(r => r.status === 'done' && !before.has(r.submission)),
-          ...(await core.inbox()).filter(i => i.status === 'done' && !workers.has(i.id)),
+          ...(await core.inbox()).filter(i => (i.log?.length ?? 0) > (workers.get(i.id) ?? 0) && !['partial', 'retry'].includes(i.status)),
         ];
         return { wake, completed };
       }, true);
       if (wake.at !== undefined) delay = Math.max(1000, Math.min(delay, wake.at - Date.now()));
       if (wake.errors) error = `監視エラー: ${wake.errors.join(', ')}`;
       if (completed.length && !win.isFocused() && Notification.isSupported()) {
-        const notice = new Notification({ title: 'Dolphin', body: `作業が${completed.length}件完了しました。` });
+        const notice = new Notification({ title: 'Dolphin', body: `仕事・自動実行の報告が ${completed.length} 件あります。` });
         notice.on('click', show);
         notice.show();
       }
@@ -176,7 +224,8 @@ async function start() {
     finally {
       ticking = false;
       if (!quitting) {
-        timer = setTimeout(poll, delay);
+        timer = setTimeout(poll, pollAgain ? 100 : delay);
+        pollAgain = false;
         if (!win.isDestroyed()) win.webContents.send('tick', error);
       }
     }

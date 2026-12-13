@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Bridge } from '../desktop/preload.cts';
-import type { Progress } from '../src/dolphin.ts';
+import { GroupChat, NewGroup } from './Groups.tsx';
+import { Avatar, Chat } from './Chat.tsx';
 import { Inbox, Startup, type Items } from './Inbox.tsx';
-import { BotSettings } from './Settings.tsx';
+import { headline, group, needsHelp, tally } from './work.ts';
+import { BotSettings, ModelOptions } from './Settings.tsx';
 import { Connections, Rules } from './Connections.tsx';
 import './style.css';
 
@@ -12,134 +14,170 @@ const api = window.dolphin;
 type Data<K extends keyof Bridge> = Awaited<ReturnType<Bridge[K]>>;
 
 function App() {
+  const [rooms, setRooms] = useState<Data<'groups'>>([]);
   const [bots, setBots] = useState<Data<'list'>>([]);
   const [models, setModels] = useState<string[]>([]);
   const [view, setView] = useState('');
-  const [revision, refresh] = useState(0);
+  const [revision, update] = useState(0);
+  const refresh = useCallback(() => update(n => n + 1), []);
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picture, setPicture] = useState<Data<'chooseDraftAvatar'>>();
+  const [threads, setThreads] = useState<Record<string, string | undefined>>({});
+  const [naming, setNaming] = useState(false);
+  const [activity, setActivity] = useState(false);
   const [panel, setPanel] = useState('チャット');
-  const [progress, setProgress] = useState<Progress>();
-  const [messages, setMessages] = useState<Data<'history'>>([]);
   const [items, setItems] = useState<Items>([]);
   const [runs, setRuns] = useState<Data<'runs'>>([]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [running, setRunning] = useState<Record<string, boolean>>({});
+  const setActive = useCallback((id: string, value: boolean) => setRunning(old => old[id] === value ? old : { ...old, [id]: value }), []);
   const bot = bots.find(b => b.id === view);
-  const log = useRef<HTMLOListElement>(null);
-  const draft = drafts[view] ?? '';
-  const edit = (value: string) => setDrafts(previous => ({ ...previous, [view]: value }));
+  const selected = bot?.threads?.find(t => t.key === threads[bot.id]);
+  function openThread(id: string, key?: string) {
+    setThreads(previous => ({ ...previous, [id]: key }));
+    setPanel('チャット'); setActivity(false); select(id);
+  }
+  async function addThread(id: string, form: HTMLFormElement) {
+    setNaming(true); setError('');
+    try {
+      const key = await api.createThread(id, String(new FormData(form).get('title')));
+      const list = await api.list();
+      setBots(list);
+      if (form.isConnected) { openThread(id, key); form.reset(); (form.parentElement as HTMLDetailsElement).open = false; }
+    } catch (e) { setError(String(e)); }
+    finally { setNaming(false); }
+  }
+  const counts = new Map<string, number>();
+  for (const i of items) if (i.status === 'pending') counts.set(i.bot, (counts.get(i.bot) ?? 0) + 1);
   function select(id: string) {
-    if (id !== view) { setPanel('チャット'); setMessages([]); setError(''); setView(id); }
+    if (id !== view) { setActivity(false); setPicture(undefined); setPanel('チャット'); setError(''); setView(id); }
   }
   useEffect(() => {
-    api.models().then(setModels).catch(e => setError(String(e)));
-    return api.onTick(message => { setWarning(message); refresh(n => n + 1); });
-  }, []);
+    if (view !== ':new' && panel !== '設定') return;
+    let stale = false;
+    setModels([]);
+    api.models().then(list => { if (!stale) setModels(list); }).catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [view, panel]);
+  useEffect(() => {
+    return api.onTick(message => { setWarning(message); refresh(); });
+  }, [refresh]);
   useEffect(() => {
     let stale = false;
     async function load() {
-      if (busy) return;
-      const [list, inbox] = await Promise.all([api.list(), api.inbox()]);
+      const [list, inbox, groups] = await Promise.all([api.list(), api.inbox(), api.groups()]);
       if (stale) return;
-      setBots(list); setItems(inbox);
+      setBots(list); setItems(inbox); setRooms(groups);
       if (!view) setView(list[0]?.id ?? ':new');
-      else if (view === ':runs' || view === ':inbox') {
-        const items = await api.runs();
-        if (!stale) setRuns(items);
-      } else if (!view.startsWith(':') && panel === 'チャット') {
-        const history = await api.history(view);
-        if (!stale) setMessages(history);
+      else if (view === ':inbox') {
+        const history = await api.runs();
+        if (!stale) setRuns(history);
       }
     }
     load().catch(e => { if (!stale) setError(String(e)); });
     return () => { stale = true; };
-  }, [view, revision, panel, busy]);
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [view, panel, messages.length, messages.at(-1)?.text, progress, busy]);
+  }, [view, revision, panel]);
+  const attention = items.filter(i => i.bot === view && needsHelp(i)).length;
+  const working = items.some(i => i.status === 'running');
+  useEffect(() => {
+    if (!working) return;
+    let stale = false;
+    const timer = setInterval(() => void api.inbox().then(next => { if (!stale) setItems(next); }).catch(() => {}), 4000);
+    return () => { stale = true; clearInterval(timer); };
+  }, [working, revision]);
   const nameFor = (id: string) => bots.find(b => b.id === id)?.displayName ?? id;
-  const title = bot?.displayName ?? (view === ':inbox' ? 'Inbox' : view === ':app' ? 'アプリ設定' : view === ':runs' ? '自動実行の履歴' : 'Bot を作成');
-  async function delegate() {
-    if (!bot || !draft.trim() || busy) return;
-    setBusy(true); setError('');
-    try { await api.worker(bot.id, draft); edit(''); select(':inbox'); }
-    catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
-  }
+  const title = bot?.displayName ?? rooms.find(r => `:room:${r.id}` === view)?.title ?? (view === ':group' ? '新しいグループ' : view.startsWith(':room:') ? 'グループ' : view === ':inbox' ? 'Inbox' : view === ':app' ? 'アプリ設定' : 'Bot を作成');
   useEffect(() => { document.title = `${title} · Dolphin`; }, [title]);
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    setError(''); setBusy(true);
+  async function choosePicture() {
+    setPicking(true); setError('');
     try {
-      if (bot) {
-        if (!draft.trim()) throw new Error('メッセージを入力してください。');
-        const answer = await api.chat(bot.id, draft, setProgress);
-        setMessages(previous => [...previous, { role: 'user', text: draft }, { role: 'assistant', text: answer }]);
-        edit('');
-      } else {
-        const data = new FormData(event.currentTarget);
-        const id = await api.create(String(data.get('displayName')), String(data.get('model')), String(data.get('purpose')));
-        select(id);
-      }
-      refresh(n => n + 1);
+      const selected = await api.chooseDraftAvatar();
+      if (selected) setPicture(selected);
     } catch (e) { setError(String(e)); }
-    finally { setProgress(undefined); setBusy(false); }
+    finally { setPicking(false); }
   }
-  const nav = (id: string, label: string) => <button type="button" disabled={busy} aria-current={id === view ? 'page' : undefined} onClick={() => select(id)}>{label}</button>;
+  async function create(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating || picking || !models.length) return;
+    setError(''); setCreating(true);
+    try {
+      const data = new FormData(event.currentTarget);
+      const id = await api.create(String(data.get('displayName')), String(data.get('model')), String(data.get('purpose')), picture?.token);
+      select(id); refresh();
+    } catch (e) { setError(String(e)); }
+    finally { setCreating(false); }
+  }
+  const nav = (id: string, label: React.ReactNode) => <button type="button" disabled={creating} aria-current={id === view ? 'page' : undefined} onClick={() => select(id)}>{label}</button>;
   return <>
     <nav aria-label="ワークスペース">
       <strong><span aria-hidden="true">◒</span> Dolphin</strong>
-      {nav(':inbox', `Inbox · 承認待ち ${items.filter(i => i.status === 'pending').length}`)}
-      {nav(':runs', '自動実行の履歴')}
+      {nav(':inbox', counts.size ? `Inbox · 承認待ち ${items.filter(i => i.status === 'pending').length}` : 'Inbox')}
       <div className="cap">BOTS</div>
-      <ul>{bots.map(b => <li key={b.id}>{nav(b.id, b.displayName)}</li>)}</ul>
+      <ul>{bots.map(b => {
+        const work = items.filter(i => i.bot === b.id && i.conversation && group(i) !== '終了');
+        const job = headline(work);
+        return <li key={b.id}>{nav(b.id, <span className="bot-row"><Avatar bot={b}/><span>{b.displayName}
+          {job && <small className={needsHelp(job) ? 'attention' : ''}>{needsHelp(job) ? '◆' : '●'} {group(job)} · {tally(job)}{work.length > 1 && ` ほか${work.length - 1}件`}</small>}
+          {(running[b.id] || b.threads?.some(t => running[t.key])) && <small>● 応答中</small>}
+        </span>{counts.has(b.id) && <span className="count" aria-label={`承認待ち ${counts.get(b.id)} 件`}>{counts.get(b.id)}</span>}</span>)}
+        {b.id === view && <div className="thread-picker">
+          {!!b.threads?.length && [{ key: '', title: 'ホーム', home: b.home }, ...b.threads].map(t => <button type="button" key={t.key}
+            aria-current={(selected?.key ?? '') === t.key ? 'page' : undefined} onClick={() => openThread(b.id, t.key || undefined)}>
+            {t.title}{running[t.key || b.id] && ' ●'}{items.some(i => i.bot === b.id && (i.requestedBy ? b.home : i.origin ?? b.home) === t.home && needsHelp(i)) && ' · 要確認'}
+          </button>)}
+          <details><summary>＋ 新しい会話</summary>
+            <form onSubmit={e => { e.preventDefault(); void addThread(b.id, e.currentTarget); }}>
+              <input name="title" aria-label="会話名" required maxLength={80} placeholder="会話名"/>
+              <button type="submit" disabled={naming}>会話を作成</button>
+            </form>
+          </details>
+        </div>}</li>;
+      })}</ul>
       {nav(':new', '＋ Bot を作成')}
+      {bots.length > 1 && <><div className="cap">グループ</div>
+        {rooms.map(r => <React.Fragment key={r.id}>{nav(`:room:${r.id}`, r.title + (r.busy ? ' · 応答中' : ''))}</React.Fragment>)}
+        {nav(':group', '＋ グループ')}</>}
       {nav(':app', 'アプリ設定')}
       <small>ウィンドウを閉じても実行を続けます。終了はトレイから。</small>
     </nav>
     <main>
-      <header><h1>{title}</h1>{bot && <small>{bot.provider} / {bot.modelId}</small>}</header>
+      <header><h1 title={title}>{bot && <Avatar bot={bot}/>}{title}{selected && panel === 'チャット' && ` / ${selected.title}`}</h1>
+      {bot && <button type="button" className={attention ? 'attention' : 'activity-trigger'} aria-expanded={activity && panel === 'チャット'} onClick={() => { setPanel('チャット'); setActivity(panel !== 'チャット' || !activity); }}>活動{attention ? ` · 要確認 ${attention}` : ''}</button>}
       {bot && <div className="switch" role="group" aria-label="Bot の表示">
-        {['チャット', '自動実行', 'MCP', '設定'].map(name => <button key={name} type="button" disabled={busy}
-          aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
-      </div>}
+        {(panel === 'チャット' ? ['設定'] : ['チャット', '自動実行', 'MCP', '設定']).map(name => <button key={name} type="button"
+          aria-pressed={panel === name} onClick={() => { setActivity(false); setPanel(name); }}>{name}</button>)}
+      </div>}</header>
       <div role="alert">{error || warning}</div>
       {bot && panel === '自動実行' && <Rules key={bot.id} bot={bot.id} revision={revision}/>}
-      {bot && panel === '設定' && <BotSettings key={bot.id} bot={bot.id} models={models} refresh={() => refresh(n => n + 1)}/>}
+      {bot && panel === '設定' && <BotSettings key={bot.id} bot={bot.id} avatar={bot.avatar} models={models} refresh={refresh}/>}
       {bot && panel === 'MCP' && <Connections key={bot.id} bot={bot.id} nameFor={nameFor}/>}
-      {view === ':inbox' && <Inbox items={items} runs={runs} nameFor={nameFor} refresh={() => refresh(n => n + 1)}/>}
+      {view === ':inbox' && <Inbox open={item => {
+        const origin = item.requestedBy ? undefined : item.origin;
+        openThread(item.bot, bots.find(b => b.id === item.bot)?.threads?.find(t => t.home === origin)?.key);
+        if (item.conversation) setActivity(true);
+      }} items={items} runs={runs} nameFor={nameFor}/>}
       {view === ':app' && <Startup/>}
-      {view === ':new' && <form className="new" onSubmit={submit} method="post">
-        <p>Bot ごとに会話と記憶を保存します。すべて必須です。</p>
+      {view === ':group' && <NewGroup bots={bots} created={id => select(`:room:${id}`)}/>}
+      {rooms.map(room => <GroupChat key={room.id} room={room} bots={bots} visible={view === `:room:${room.id}`} revision={revision} refresh={refresh}/>)}
+      {view === ':new' && <form className="new" onSubmit={create} method="post">
+        <div className="avatar-picker">
+          {picture && <img className="avatar" src={picture.preview} alt="作成する Bot のアイコン"/>}
+          <button type="button" disabled={creating || picking} onClick={() => void choosePicture()}>{picture ? 'アイコンを変更' : 'アイコンを選択'}</button>
+          {picture && <button type="button" disabled={creating || picking} onClick={() => setPicture(undefined)}>選択を取り消す</button>}
+          <small>任意 · PNG・JPEG、8 MB 以下。未設定なら表示名の先頭文字を使います。</small>
+        </div>
         <label htmlFor="displayName">表示名</label>
         <input id="displayName" name="displayName" placeholder="例：秘書のあおい 🐬" maxLength={100} required/>
         <label htmlFor="model">モデル</label>
-        <select name="model" id="model" required defaultValue=""><option value="">Pi で認証済みのモデルを選択</option>{models.map(m => <option key={m}>{m}</option>)}</select>
+        <select name="model" id="model" required disabled={!models.length} defaultValue=""><ModelOptions models={models}/></select>
         <label htmlFor="purpose">役割</label><textarea name="purpose" id="purpose" required rows={4} placeholder="例：予定や連絡事項を整理する秘書"/>
-        <button disabled={busy} type="submit">Bot を作成</button>
+        <button disabled={creating || picking || !models.length} type="submit">Bot を作成</button>
       </form>}
-      {view === ':runs' && <ol>{!runs.length && <li>自動実行の履歴はまだありません。</li>}{runs.map(r => <li key={r.submission}>
-        <b>{nameFor(r.bot)} / {r.rule}</b><small>{new Date(r.at).toLocaleString()} · {r.status}</small><p>{r.text ?? String(r.reason ?? '')}</p>
-      </li>)}</ol>}
-      {bot && panel === 'チャット' && <>
-        <ol ref={log} aria-label="会話履歴">{!messages.length && !busy && <li>まずは {bot.displayName} に話しかけてみましょう。</li>}
-          {messages.map((m, i) => <li key={i} className={m.role}><b>{m.role === 'user' ? '入力' : bot.displayName}</b><p>{m.text}</p></li>)}
-          {busy && <><li className="user"><b>入力</b><p>{draft}</p></li>
-            <li><b>{bot.displayName}</b><p>{progress?.text}</p><small role="status">{progress?.retryAt
-              ? `再試行待ち · ${new Date(progress.retryAt).toLocaleTimeString()}`
-              : progress?.tools.length ? `ツール実行中 · ${progress.tools.join(', ')}` : '応答を生成中…'}</small></li></>}
-        </ol>
-        <form className="chat" method="post" onSubmit={submit}>
-          <label htmlFor="message">メッセージ</label><small id="keys">Ctrl + Enter で送信</small>
-          <textarea id="message" name="message" rows={3} required aria-describedby="keys" value={draft} readOnly={busy} onChange={e => edit(e.target.value)} onKeyDown={e => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-              e.preventDefault(); e.currentTarget.form?.requestSubmit();
-            }
-          }}/>
-          <button type="button" className="worker" disabled={busy || !draft.trim()} onClick={delegate}>別の会話でバックグラウンド実行</button>
-          <button type="submit" disabled={busy}>{busy ? '応答待ち…' : '送信 ↑'}</button>
-        </form>
-      </>}
+      {bots.flatMap(b => [undefined, ...b.threads ?? []].map(t => <Chat key={`${b.id}:${t?.key ?? ''}`} bot={b} thread={t}
+        visible={b.id === view && panel === 'チャット' && t?.key === selected?.key} items={items} revision={revision}
+        bots={bots} showOwner={id => { openThread(id); setActivity(true); }} openThread={key => openThread(b.id, key)} setActive={setActive} refresh={refresh} activity={activity} setActivity={setActivity}/>))}
     </main>
   </>;
 }

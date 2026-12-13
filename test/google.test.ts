@@ -37,6 +37,24 @@ test('loopback OAuth rejects foreign state, exchanges PKCE code and requests onl
   expect(result).toMatchObject({ email: account.email, access, refresh: 'refresh' });
 });
 
+test('direct OAuth distinguishes insufficient scopes from an unknown 403 without exposing raw errors', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ access_token: 'token' }))
+    .mockResolvedValueOnce(Response.json({ error: { status: 'PERMISSION_DENIED', details: [
+      { reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT', metadata: { consumer: 'private-id' } },
+    ] } }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ error: { reason: 'untrusted-text', message: 'private-id' } }, { status: 403 })));
+  const client = await googleClient(account);
+  try {
+    const list = () => client.callTool({ name: 'calendar_list', arguments: {} });
+    const scopes = JSON.stringify(await list());
+    expect(scopes).toContain('OAuth の権限が不足');
+    expect(scopes).not.toContain('private-id');
+    const unknown = JSON.stringify(await list());
+    expect(unknown).toContain('原因は未特定');
+    expect(unknown).not.toMatch(/private-id|untrusted-text|SERVICE_DISABLED/);
+  } finally { await client.close(); }
+});
+
 test('Google tools are scoped per bot, decode mail, refuse write probes and use Docs revision guard', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dolphin-google-'));
   const mail = { id: 'message', threadId: 'thread', payload: { headers: [{ name: 'Subject', value: '予定' }], parts: [

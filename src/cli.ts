@@ -39,7 +39,9 @@ async function run(models: ModelRuntime, cmd: string, args: string[]) {
     return;
   }
   if (cmd === 'models' && args.length <= 1) {
-    for (const m of models.getModels(args[0])) console.log(`${m.provider}/${m.id}`);
+    for (const m of models.getAvailableSnapshot()) {
+      if (!args[0] || m.provider === args[0]) console.log(`${m.provider}/${m.id}`);
+    }
     return;
   }
   const base = process.env.DOLPHIN_HOME || join(homedir(), '.dolphin');

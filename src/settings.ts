@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rename, rm, writeFile } from 'node:fs/promises';
 
 // Callers hold Dolphin's writer lease. Publish complete files, never partial JSON or Markdown.
-export async function replaceFile(path: string, text: string) {
+export async function replaceFile(path: string, text: string | Buffer) {
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temp, text, { flag: 'wx', mode: 0o600, flush: true });

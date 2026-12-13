@@ -1,7 +1,7 @@
 {
   "name": "dolphin",
   "private": true,
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.16",
   "description": "Local personal assistant powered by Pi Durable",
   "author": "Dolphin contributors",
   "main": "dist/desktop/entry.cjs",
@@ -37,6 +37,7 @@
     "installer": "npm run build && electron-builder --win nsis --x64 --publish never",
     "start": "npm run build && electron dist/desktop/entry.cjs",
     "smoke": "npm run build && node desktop/smoke.mjs",
+    "smoke:long": "npm run build && node desktop/long-smoke.mjs",
     "dolphin": "node src/cli.ts",
     "test": "vitest run --dir test",
     "check": "tsc --noEmit"

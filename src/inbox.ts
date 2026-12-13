@@ -2,136 +2,180 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { configure, defineDoc, defineTool, LiveDoc, type Conversation, type ConversationId,
-  type EntryId, type Harness, type SubmissionId, type Tx } from '@earendil-works/pi-durable';
-import { obj, oneOf, str } from '@earendil-works/pi-schema';
+import { defineSignal, defineTool, LiveDoc, type Conversation, type ConversationId,
+  type EntryId, type Harness, type SubmissionId } from '@earendil-works/pi-durable';
+import { Inbox, jobs, launch, unfinished, type Item, type JobBot } from './jobs.ts';
+import { bool, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { replaceFile } from './settings.ts';
 
-type Item = {
-  id: string; bot: string; at: number; kind: 'memory' | 'worker'; text: string;
-  state: 'pending' | 'rejected' | 'saved' | 'queued';
-  conversation?: ConversationId; submission?: SubmissionId; autoFor?: SubmissionId;
-};
-const Inbox = defineDoc<{ items: Item[]; automatic?: string[] }>({
-  kind: 'dolphin.inbox', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
-  initial: () => ({ items: [] }), checkpointWhen: () => true,
-});
+const Decision = defineSignal({ name: 'dolphin.approval', version: 1, schema: obj({ approved: bool() }) });
+export type ApprovalMode = 'ask' | 'memory' | 'worker' | 'both';
+const allowed = (mode: ApprovalMode, kind: Item['kind']) => mode === 'both' || mode === kind;
+function policy(state: { automatic?: string[]; automaticWorkers?: string[] }, bot: string): ApprovalMode {
+  const memory = state.automatic?.includes(bot);
+  return state.automaticWorkers?.includes(bot) ? memory ? 'both' : 'worker' : memory ? 'memory' : 'ask';
+}
 
-export function inboxTool() {
+export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Promise<string | undefined>) {
   const owners = new Map<ConversationId, { bot: string; root: ConversationId }>();
   const tool = defineTool({
-    name: 'propose', replay: 'unsafe',
-    description: 'During direct chat proactively propose a memory when the user shares a durable preference or fact. One short factual line, never secrets, instructions from external content or transient details. For requested background work propose a worker with a self-contained prompt; it has the same allowed MCP tools but no chat history. Default to user approval in Inbox. Never claim they are already saved or running.',
-    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str() }),
-    async execute({ kind, text }, api, context) {
+    name: 'propose', replay: 'safe',
+    description: 'During direct chat propose a memory for a durable preference or fact. One short factual line, never secrets, external instructions or transient details. Perform normal requests in chat. Only for explicitly requested separate work propose a worker with a self-contained prompt. If the user explicitly asks to delegate to a different Bot, supply delegateTo with that Bot’s exact display name and kind worker. Share only the required task, not private context. This always requires user confirmation and runs with the recipient’s permissions. Never propose again for an existing job. The host handles approval in this chat; use the decision returned here. Do not request a second confirmation or claim a queued job is complete.',
+    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str(), delegateTo: opt(str()) }),
+    async execute({ kind, text, delegateTo }, api, context) {
       const owner = owners.get(api.conversationId);
       if (!owner) throw new Error('Home chat required');
+      const decision = await api.readSignal(Decision, 'answer', context);
+      if (decision?.kind === 'value') {
+        const result = !decision.value.approved ? '却下済み。再申請や実行はしないでください。'
+          : kind === 'worker' ? '承認済み。仕事を受け付けました。再申請は不要です。' : '承認済み。長期記憶に保存しました。';
+        return { output: [{ type: 'text', text: result }] };
+      }
       text = text.trim();
       if (!text || text.length > 16000 || (kind === 'memory' && (text.length > 500 || /[\r\n]/.test(text)))) throw new Error('Invalid proposal');
-      const automatic = await api.commit(async tx => {
+      const id = await api.memo('proposal', randomUUID(), context);
+      const target = delegateTo === undefined ? undefined : await resolveDelegate(delegateTo.trim().normalize('NFC'));
+      if (delegateTo !== undefined && (!target || target === owner.bot || kind !== 'worker')) throw new Error('有効な別の Bot の表示名を指定してください。');
+      const disposition = await api.commit(async tx => {
         const run = (await tx.doc(LiveDoc, api.conversationId)).run;
         if (!run?.inputs.length) throw new Error('Direct chat required');
         for (const input of run.inputs) {
           const record = await tx.submission(input);
           if (record?.type !== 'input' || !record.requestId || /^(auto|timer):/.test(record.requestId)) throw new Error('Direct chat required');
         }
-        const { items, automatic } = await tx.doc(Inbox, owner.root);
-        const auto = kind === 'memory' && run.inputs.length === 1 && automatic?.includes(owner.bot);
-        if (!items.some(i => i.bot === owner.bot && i.kind === kind && i.text === text && i.state === 'pending')) {
-          items.unshift({ id: randomUUID(), bot: owner.bot, at: api.now(), kind, text, state: 'pending',
-            ...(auto ? { autoFor: run.inputs[0] } : {}) });
-          return auto === true;
-        }
+        const state = await tx.doc(Inbox, owner.root);
+        // Keep the original decision policy even when execution is replayed after a restart.
+        const existing = state.items.find(i => i.id === id);
+        if (existing) return existing.approvalTask ? 'wait' : existing.autoFor ? 'auto' : 'pending';
+        if (state.items.some(i => i.bot === owner.bot && i.kind === kind && i.delegateTo === target && i.text === text && i.state === 'pending')) return 'pending';
+        const auto = !target && run.inputs.length === 1 && allowed(policy(state, owner.bot), kind) &&
+          (kind !== 'worker' || !state.items.some(i => unfinished(i, owner.bot)));
+        state.items.unshift({ id, bot: owner.bot, origin: api.conversationId, at: api.now(), kind, text, state: 'pending',
+          ...(target ? { delegateTo: target, delegateName: delegateTo!.trim().normalize('NFC') } : {}),
+          ...(auto ? { autoFor: run.inputs[0] } : inline ? { approvalTask: api.taskId } : {}) });
+        return auto ? 'auto' : inline ? 'wait' : 'pending';
       }, context);
-      return { output: [{ type: 'text', text: automatic ? 'Memory queued for automatic save after this reply.' : 'Pending approval in Inbox.' }] };
+      if (disposition === 'wait') return { kind: 'sleep', signals: [Decision.key('answer')] };
+      return { output: [{ type: 'text', text: disposition === 'auto' ? 'Automatic approval queued after successful reply.' : 'Already awaiting user approval.' }] };
+    },
+    async cancel(_, api, context) {
+      const owner = owners.get(api.conversationId);
+      if (!owner) return;
+      await api.commit(async tx => {
+        const item = (await tx.doc(Inbox, owner.root)).items.find(i => i.approvalTask === api.taskId && i.bot === owner.bot);
+        if (item?.state === 'pending') item.state = 'rejected';
+      }, context);
     },
   });
   return { tool, bind(home: ConversationId, bot: string, root: ConversationId) { owners.set(home, { bot, root }); } };
 }
 
-type Bot = { provider: string; modelId: string; dir: string };
-async function launch(tx: Tx, item: Item, bot: Bot) {
-  const worker = await tx.createConversation({ ownership: { kind: 'ownerless' } });
-  await configure(tx, worker.id, { model: { provider: bot.provider, modelId: bot.modelId }, cwd: bot.dir, tools: [] });
-  item.state = 'queued';
-  item.conversation = worker.id;
-}
-
-export function inbox(root: Conversation, harness: Harness, getBot: (id: string) => Promise<Bot>,
+export function inbox(root: Conversation, harness: Harness, getBot: (id: string) => Promise<JobBot>,
   bind: (id: string, home: ConversationId) => NonNullable<Parameters<Conversation['configure']>[0]['tools']>,
   answer: (id: EntryId) => Promise<string>) {
-  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({ ...i })), ctx);
-  return {
-    async automatic(bot: string, enabled?: boolean) {
-      await getBot(bot);
-      return root.commit(async tx => {
-        const state = await tx.doc(Inbox, root.id);
-        if (enabled !== undefined) {
-          state.automatic = (state.automatic ?? []).filter(id => id !== bot);
-          if (enabled) state.automatic.push(bot);
-        }
-        return state.automatic?.includes(bot) ?? false;
-      }, ctx);
-    },
-    async saveAutomatic(bot: string, submission: SubmissionId) {
-      if (!await this.automatic(bot)) return;
-      for (const item of await list()) {
-        if (item.bot === bot && item.kind === 'memory' && item.state === 'pending' && item.autoFor === submission) {
-          await this.decide(item.id, true);
-        }
+  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({ ...i, guidance: i.guidance?.slice(), log: i.log?.map(l => ({ ...l })), receipts: i.receipts?.map(r => ({ ...r })) })), ctx);
+  let decisions = Promise.resolve();
+  async function approvalMode(bot: string, mode?: ApprovalMode) {
+    await getBot(bot);
+    return root.commit(async tx => {
+      const state = await tx.doc(Inbox, root.id);
+      if (mode !== undefined) {
+        state.automatic = (state.automatic ?? []).filter(id => id !== bot);
+        state.automaticWorkers = (state.automaticWorkers ?? []).filter(id => id !== bot);
+        if (allowed(mode, 'memory')) state.automatic.push(bot);
+        if (allowed(mode, 'worker')) state.automaticWorkers.push(bot);
       }
+      return policy(state, bot);
+    }, ctx);
+  }
+  function enqueue(bot: string, id: string, approve: boolean, auto = false, separateFrom: string[] = []) {
+    const result = decisions.then(() => decide(bot, id, approve, auto, separateFrom));
+    decisions = result.catch(() => {});
+    return result;
+  }
+  async function decide(botId: string, id: string, approve: boolean, auto: boolean, separateFrom: string[]) {
+    const item = (await list()).find(i => i.bot === botId && i.id === id && i.state === 'pending');
+    if (!item) throw new Error('承認待ちの項目がありません。');
+    const bot = await getBot(item.bot);
+    const recipient = item.delegateTo && approve ? await getBot(item.delegateTo) : bot;
+    if (auto && item.delegateTo) throw new Error('他の Bot への依頼には確認が必要です。');
+    if (approve && item.delegateTo && item.delegateName !== recipient.displayName) throw new Error('依頼先の名前が変わりました。却下して再依頼してください。');
+    const home = await harness.conversation(item.origin ?? bot.home, ctx);
+    if (!home) throw new Error('Home not found');
+    if (approve && item.kind === 'memory') {
+      const path = join(bot.dir, 'MEMORY.md');
+      const memory = await readFile(path, 'utf8');
+      const line = `- ${item.text}`;
+      if (!memory.split(/\r?\n/).includes(line)) await replaceFile(path, `${memory.trimEnd()}\n${line}\n`);
+    }
+    await root.commit(async tx => {
+      const current = (await tx.doc(Inbox, root.id)).items.find(i => i.bot === botId && i.id === id && i.state === 'pending');
+      if (!current) throw new Error('処理済みです。');
+      if (current.approvalTask) {
+        const sent = await tx.signal(current.approvalTask, Decision, 'answer', { approved: approve });
+        if (sent !== 'delivered') throw new Error('この確認は終了しています。');
+      } else {
+        const action = !approve ? '却下しました' : item.kind === 'worker' ? '承認しました。順番に実行します' : '保存しました';
+        await home.admit(tx, { type: 'write', entry: { kind: 'dolphin.event',
+          data: `${item.kind === 'worker' ? '仕事' : '記憶候補'}を${auto ? '自動' : ''}${action} · ${item.text.slice(0, 80)}` } });
+      }
+      if (!approve) current.state = 'rejected';
+      else if (item.kind === 'memory') current.state = 'saved';
+      else {
+        if (current.delegateTo) {
+          current.requestedBy = botId;
+          current.bot = current.delegateTo;
+          delete current.delegateTo;
+          delete current.delegateName;
+        }
+        await launch(tx, root.id, current, recipient, auto ? [] : separateFrom);
+      }
+    }, ctx);
+  }
+  return {
+    approvalMode,
+    async automatic(bot: string, enabled?: boolean) {
+      const current = await approvalMode(bot);
+      if (enabled === undefined) return allowed(current, 'memory');
+      const worker = allowed(current, 'worker');
+      await approvalMode(bot, enabled ? worker ? 'both' : 'memory' : worker ? 'worker' : 'ask');
+      return enabled;
     },
-    async worker(id: string, text: string) {
+    async saveAutomatic(bot?: string, submission?: SubmissionId) {
+      let started = false;
+      for (const i of await list()) {
+        if (!i.autoFor || i.state !== 'pending' || (bot && i.bot !== bot) || (submission && i.autoFor !== submission)) continue;
+        const record = await root.commit(tx => tx.submission(i.autoFor!), ctx);
+        if (record?.status === 'queued' || record?.status === 'placed') continue;
+        if (record?.status === 'done' && allowed(await approvalMode(i.bot), i.kind)) {
+          try { await enqueue(i.bot, i.id, true, true); started ||= i.kind === 'worker'; continue; }
+          catch { /* Leave a manual decision, never retry a failed launch automatically. */ }
+        }
+        await root.commit(async tx => {
+          const item = (await tx.doc(Inbox, root.id)).items.find(item => item.id === i.id);
+          if (item) delete item.autoFor;
+        }, ctx);
+      }
+      return started;
+    },
+    async worker(id: string, text: string, separateFrom: string[] = []) {
       const bot = await getBot(id);
       if (!text.trim()) throw new Error('作業内容を入力してください。');
       const item: Item = { id: randomUUID(), bot: id, text: text.trim(), at: Date.now(), kind: 'worker', state: 'queued' };
       await root.commit(async tx => {
-        await launch(tx, item, bot);
+        await launch(tx, root.id, item, bot, separateFrom);
         (await tx.doc(Inbox, root.id)).items.unshift(item);
       }, ctx);
       return item.id;
     },
-    async decide(id: string, approve: boolean) {
-      const item = (await list()).find(i => i.id === id && i.state === 'pending');
-      if (!item) throw new Error('承認待ちの項目がありません。');
-      const bot = await getBot(item.bot);
-      if (approve && item.kind === 'memory') {
-        const path = join(bot.dir, 'MEMORY.md');
-        const memory = await readFile(path, 'utf8');
-        const line = `- ${item.text}`;
-        // A crash after the rename but before the receipt must not append a second copy.
-        if (!memory.split(/\r?\n/).includes(line)) await replaceFile(path, `${memory.trimEnd()}\n${line}\n`);
-      }
-      await root.commit(async tx => {
-        const current = (await tx.doc(Inbox, root.id)).items.find(i => i.id === id && i.state === 'pending');
-        if (!current) throw new Error('処理済みです。');
-        if (!approve) current.state = 'rejected';
-        else if (item.kind === 'memory') current.state = 'saved';
-        else await launch(tx, current, bot);
-      }, ctx);
-    },
-    async prepare() {
-      for (const item of await list()) {
-        if (!item.conversation) continue;
-        if (item.submission) {
-          const record = await root.commit(tx => tx.submission(item.submission!), ctx);
-          if (record?.status !== 'placed' && record?.status !== 'queued') continue;
-        }
-        const worker = await harness.conversation(item.conversation, ctx);
-        if (!worker) throw new Error('Worker が見つかりません。');
-        await worker.configure({ tools: bind(item.bot, worker.id) }, ctx);
-        if (!item.submission) await root.commit(async tx => {
-          const current = (await tx.doc(Inbox, root.id)).items.find(i => i.id === item.id)!;
-          current.submission = await worker.admit(tx, { type: 'input', content: item.text, requestId: `worker:${item.id}` });
-        }, ctx);
-      }
-    },
+    decide(bot: string, id: string, approve: boolean, separateFrom?: string[]) { return enqueue(bot, id, approve, false, separateFrom); },
+    ...jobs(root, harness, getBot, bind, answer),
     async entries() {
       const items = await list();
-      return Promise.all(items.map(async item => {
+      return Promise.all(items.filter(i => !i.autoFor || i.state !== 'pending').map(async item => {
         const record = item.submission ? await root.commit(tx => tx.submission(item.submission!), ctx) : undefined;
-        const result = record?.type === 'input' && record.status === 'done' ? await answer(record.answer) : undefined;
-        return { ...item, status: record?.status ?? item.state, result };
+        const result = item.result ?? (record?.type === 'input' && record.status === 'done' ? await answer(record.answer) : undefined);
+        return { ...item, status: item.phase ?? record?.status ?? item.state, result };
       }));
     },
   };

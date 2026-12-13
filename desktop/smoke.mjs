@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron } from 'playwright-core';
@@ -8,6 +8,10 @@ const dir = await mkdtemp(join(tmpdir(), 'dolphin-desktop-'));
 let desktop;
 try {
   const packaged = process.argv.includes('--packaged');
+  await mkdir(join(dir, 'pi'));
+  await writeFile(join(dir, 'pi', 'auth.json'), JSON.stringify({
+    'openai-codex': { type: 'oauth', access: 'test-only', refresh: 'test-only', expires: Date.now() + 3600000 },
+  }));
   desktop = await _electron.launch({ executablePath: packaged ? join(process.cwd(), process.env.DOLPHIN_BUILD_DIR || 'release', 'win-unpacked/Dolphin.exe') : undefined,
     args: [`--user-data-dir=${dir}`, ...(packaged ? [] : ['dist/desktop/entry.cjs'])], timeout: 15000,
     env: { ...process.env, DOLPHIN_HOME: join(dir, 'home'), PI_CODING_AGENT_DIR: join(dir, 'pi') } });
@@ -16,16 +20,74 @@ try {
   page.on('pageerror', console.error);
   try {
     await page.getByLabel('表示名').fill('秘書のあおい 🐬');
-    await page.locator('select option').nth(1).waitFor({ state: 'attached' });
+    const png = join(dir, 'avatar.png');
+    await writeFile(png, await page.locator('header').screenshot());
+    await desktop.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    }, png);
+    await page.getByRole('button', { name: 'アイコンを選択' }).click();
+    await page.getByAltText('作成する Bot のアイコン').waitFor();
+    await page.getByRole('button', { name: '選択を取り消す' }).click();
+    await page.getByRole('button', { name: 'アイコンを選択' }).click();
+    await page.getByAltText('作成する Bot のアイコン').waitFor();
+    await page.locator('#model option[value^="openai-codex/"]').first().waitFor({ state: 'attached' });
+    const choices = await page.locator('#model optgroup option').evaluateAll(options => options.map(o => o.value));
+    assert.deepEqual(choices, await page.evaluate(() => window.dolphin.models()));
     await page.getByLabel('モデル').selectOption({ index: 1 });
     await page.getByLabel('役割').fill('テスト');
     await page.getByRole('button', { name: 'Bot を作成', exact: true }).click();
     await page.getByLabel('メッセージ').fill('こんにちは');
+    const switcher = page.locator('.model-trigger');
+    await switcher.click();
+    const findModel = page.getByRole('searchbox', { name: 'モデルを検索' });
+    await findModel.fill('missing-model-xyz');
+    await page.getByText('一致するモデルはありません。').waitFor();
+    await findModel.fill(choices[1]);
+    await page.getByRole('button', { name: choices[1], exact: true }).click();
+    await switcher.filter({ hasText: choices[1] }).waitFor();
+    assert.equal(await page.getByLabel('メッセージ').inputValue(), 'こんにちは');
+    assert.equal(await page.evaluate(async () => (await window.dolphin.settings((await window.dolphin.list())[0].id)).model), choices[1]);
+    await page.getByText('＋ 新しい会話').click();
+    await page.getByLabel('会話名').fill('調査用');
+    await page.getByRole('button', { name: '会話を作成' }).click();
+    await page.locator('h1').filter({ hasText: '調査用' }).waitFor();
+    assert.equal(await page.getByLabel('メッセージ').inputValue(), '');
+    await page.getByLabel('メッセージ').fill('別の下書き');
+    await page.getByRole('button', { name: 'ホーム', exact: true }).click();
+    assert.equal(await page.getByLabel('メッセージ').inputValue(), 'こんにちは');
+    await page.locator('nav img.avatar').evaluate(img => img.decode());
+    assert.equal(await page.locator('header img.avatar').evaluate(img => img.naturalWidth), 96);
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByText('まだ履歴はありません。').waitFor();
     await page.getByRole('button', { name: 'アプリ設定' }).click();
-    if (packaged) await page.getByRole('checkbox').waitFor();
+    if (packaged) {
+      const toggle = page.getByRole('checkbox', { name: 'ログイン時に自動起動' });
+      await toggle.waitFor();
+      // Exercise IPC and re-reading on remount without writing to Windows startup.
+      await desktop.evaluate(({ app }) => {
+        let enabled = false;
+        app.setLoginItemSettings = settings => {
+          if (settings.name !== 'Dolphin' || settings.path !== process.execPath || settings.args.join(' ') !== '--tray') throw new Error('Unexpected startup command');
+          enabled = settings.openAtLogin && settings.enabled;
+        };
+        app.getLoginItemSettings = () => ({ openAtLogin: false, launchItems: [
+          { name: 'Dolphin', path: process.execPath, args: [], scope: 'user', enabled },
+        ] });
+      });
+      const reopen = async () => {
+        await page.getByRole('button', { name: /Inbox/ }).click();
+        await toggle.waitFor({ state: 'detached' });
+        await page.getByRole('button', { name: 'アプリ設定' }).click();
+      };
+      await reopen();
+      await toggle.click();
+      await page.getByText('この版の自動起動は有効です。').waitFor();
+      await reopen();
+      await toggle.waitFor();
+      assert.equal(await toggle.isChecked(), true);
+    }
     await page.getByRole('button', { name: '秘書のあおい 🐬', exact: true }).click();
+    await page.getByRole('button', { name: '設定', exact: true }).click();
     await page.getByRole('button', { name: '自動実行', exact: true }).click();
     await page.getByText('まだ設定はありません。').waitFor();
     await page.getByRole('button', { name: 'MCP' }).click();
@@ -33,12 +95,34 @@ try {
     await page.getByText('0 件のツールが利用できます。').waitFor();
     await desktop.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });
     await page.locator('summary').filter({ hasText: 'Google Workspace' }).click();
+    const cliLogin = page.getByRole('radio', { name: /既存の Google Workspace CLI/ });
+    assert.equal(await cliLogin.isChecked(), true);
+    await page.getByRole('radio', { name: /OAuth クライアント JSON/ }).check();
+    await page.getByRole('button', { name: 'JSON を選択して Google に接続' }).waitFor();
+    await cliLogin.check();
+    await page.getByRole('button', { name: 'gws で接続' }).waitFor();
     await page.getByLabel('Gmail', { exact: true }).selectOption('read');
     assert.equal(await page.getByLabel('Google カレンダー', { exact: true }).inputValue(), '');
     await page.locator('summary').filter({ hasText: 'Linear' }).click();
-    await desktop.evaluate(() => {
+    await desktop.evaluate(({ shell }) => {
+      const localFetch = globalThis.fetch;
+      shell.openExternal = async link => {
+        const url = new URL(link);
+        if (url.origin !== 'https://mcp.linear.app' || url.searchParams.get('scope') !== 'read') throw new Error('Unexpected authorization');
+        const redirect = new URL(url.searchParams.get('redirect_uri'));
+        if (redirect.hostname !== '127.0.0.1') throw new Error('Unexpected callback');
+        redirect.searchParams.set('state', url.searchParams.get('state'));
+        redirect.searchParams.set('code', 'test-code');
+        await localFetch(redirect);
+      };
       globalThis.fetch = async (url, init) => {
-        if (String(url) !== 'https://mcp.linear.app/mcp/readonly' || new Headers(init.headers).get('authorization') !== 'Bearer test-key') throw new Error('Unexpected request');
+        if (String(url) === 'https://mcp.linear.app/register') return Response.json({ client_id: 'test-client' });
+        if (String(url) === 'https://mcp.linear.app/token') {
+          const fresh = init.body.get('grant_type') === 'refresh_token';
+          return Response.json({ token_type: 'Bearer', access_token: fresh ? 'second-token' : 'first-token', refresh_token: 'test-refresh', expires_in: fresh ? 3600 : 1 });
+        }
+        const authorization = new Headers(init.headers).get('authorization');
+        if (String(url) !== 'https://mcp.linear.app/mcp/readonly' || !['Bearer test-key', 'Bearer first-token', 'Bearer second-token'].includes(authorization)) throw new Error('Unexpected request');
         if (init.method === 'GET') return new Response(null, { status: 405 });
         const message = JSON.parse(init.body);
         if (message.id === undefined) return new Response(null, { status: 202 });
@@ -48,9 +132,14 @@ try {
         return Response.json({ jsonrpc: '2.0', id: message.id, result });
       };
     });
+    await page.getByRole('button', { name: 'ブラウザで Linear に接続' }).click();
+    await page.getByText('OAuth · 読み取り専用 · 1 ツール').waitFor();
+    await page.getByRole('button', { name: '接続を確認' }).click();
+    await page.getByText('dolphin-linear / list_issues').waitFor();
+    await page.getByRole('radio', { name: 'Linear API キーを利用' }).check();
     await page.getByLabel('Linear API キー（必須）').fill('test-key');
     await page.getByRole('button', { name: 'Linear に接続' }).click();
-    await page.getByText('接続しました。', { exact: true }).waitFor();
+    await page.getByText('API キー · 読み取り専用 · 1 ツール').waitFor();
     await page.getByRole('button', { name: '接続を確認' }).click();
     await page.getByText('dolphin-linear / list_issues').waitFor();
     await page.getByRole('button', { name: 'Linear を解除' }).click();
@@ -62,6 +151,11 @@ try {
     await page.getByRole('button', { name: '全 Bot から削除' }).click();
     await page.getByText('demo-server を削除しました。').waitFor();
     await page.getByRole('button', { name: '設定', exact: true }).click();
+    await page.getByAltText('現在のアイコン').waitFor();
+    await page.getByRole('button', { name: 'アイコンを選択' }).click();
+    await page.getByText('アイコンを保存しました。').waitFor();
+    await page.locator('nav img.avatar').evaluate(img => img.decode());
+    assert.equal(await page.locator('header img.avatar').evaluate(img => img.naturalWidth), 96);
     await page.getByRole('textbox', { name: '表示名' }).fill('あおい さん');
     await page.getByRole('button', { name: '表示名 を保存' }).click();
     await page.getByRole('heading', { name: 'あおい さん' }).waitFor();
@@ -71,6 +165,119 @@ try {
     await page.getByRole('button', { name: 'チャット' }).click();
     assert.equal(await page.getByLabel('メッセージ').inputValue(), 'こんにちは');
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+    await page.getByRole('button', { name: '設定', exact: true }).click();
+    await page.getByRole('button', { name: '初期状態に戻す' }).click();
+    await page.getByText('アイコンを初期状態に戻しました。').waitFor();
+    await page.locator('nav img.avatar').waitFor({ state: 'detached' });
+    const bot = await page.evaluate(async () => (await window.dolphin.list())[0].id);
+    await desktop.evaluate(({ ipcMain }, id) => {
+      const items = [id, 'other'].map(bot => ({ bot, id: bot, kind: 'memory', status: 'pending', text: `candidate-${bot}` }));
+      ipcMain.removeHandler('inbox'); ipcMain.removeHandler('decide');
+      ipcMain.handle('inbox', () => items);
+      ipcMain.handle('decide', (_, bot, key, approve) => {
+        if (bot !== id || key !== id || approve !== false) throw new Error('wrong Bot decision');
+        items.shift();
+      });
+    }, bot);
+    await page.getByRole('button', { name: /Inbox/ }).click();
+    await page.getByRole('button', { name: /あおい さん · 承認待ち 1 件を確認/ }).click();
+    await page.getByText(`candidate-${bot}`).waitFor();
+    assert.equal(await page.getByText('candidate-other').count(), 0);
+    await page.getByRole('button', { name: '却下' }).click();
+    await page.getByLabel('メッセージ').waitFor();
+    await page.locator('header').getByRole('button', { name: '設定', exact: true }).waitFor();
+    await page.locator('header').getByRole('button', { name: '活動', exact: true }).waitFor();
+    await page.getByLabel('提案の承認').selectOption('worker');
+    await page.getByText(/許可済みの外部操作を含む仕事を自動開始/).waitFor();
+    await page.getByLabel('提案の承認').selectOption('ask');
+    await page.getByRole('button', { name: 'Inbox · 承認待ち 1' }).waitFor();
+    await desktop.evaluate(({ ipcMain }, id) => {
+      const job = { bot: id, kind: 'worker', id: 'job', conversation: 12, at: Date.now(), status: 'partial', text: 'テスト作業',
+        receipts: [{ key: 'item-1', done: true, note: '確認済みテスト' }], total: 3 };
+      ipcMain.removeHandler('inbox'); ipcMain.removeHandler('controlJob');
+      ipcMain.handle('inbox', () => [job, { ...job, bot: 'other', text: '他の仕事' }]);
+      ipcMain.handle('controlJob', (_, bot, key, action) => {
+        if (bot !== id || key !== 'job') throw new Error('wrong job');
+        job.status = { pause: 'paused', resume: 'queued', cancel: 'cancelled' }[action];
+      });
+    }, bot);
+    await page.getByRole('button', { name: /Inbox/ }).click();
+    await page.getByRole('button', { name: /あおい さん/ }).click();
+    await page.locator('.work-card').click();
+    await page.locator('summary').filter({ hasText: 'テスト作業' }).waitFor();
+    assert.equal(await page.getByText('他の仕事').count(), 0);
+    assert.equal(await page.locator('.activity').getByRole('progressbar').evaluate(p => p.value / p.max), 1 / 3);
+    await page.locator('.activity').getByRole('button', { name: '一時停止' }).click();
+    await page.getByRole('button', { name: '照合して再開' }).waitFor();
+    assert.equal(await page.locator('.activity button').filter({ hasText: '再開' }).count(), 1);
+    await page.getByRole('button', { name: '照合して再開' }).click();
+    await page.getByText('順番待ち', { exact: true }).waitFor();
+    await page.getByText('キャンセル', { exact: true }).click();
+    await page.getByRole('button', { name: '仕事をキャンセルする' }).click();
+    await page.getByText('キャンセル済み', { exact: true }).waitFor();
+    await desktop.evaluate(({ ipcMain }, { id, avatar }) => {
+      const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断した仕事' };
+      const bots = [{ id, displayName: 'あおい さん' }, { id: 'second', displayName: 'もう一人', avatar }];
+      let release;
+      const delayed = new Promise(resolve => { release = resolve; });
+      let answered = false;
+      for (const key of ['inbox','list','controlJob','chat','timeline','stopChat']) ipcMain.removeHandler(key);
+      ipcMain.handle('list', () => bots);
+      ipcMain.handle('inbox', () => [paused, { ...paused, id: 'archived', mergedInto: paused.id, status: 'cancelled', text: '統合前の仕事' }]);
+      ipcMain.handle('controlJob', (_, bot, key, action) => {
+        if (bot !== id || key !== 'old' || action !== 'resume') throw new Error('unexpected resume');
+        paused.status = 'completed';
+      });
+      ipcMain.handle('chat', async (_, target, message) => {
+        if (target === id && message === '時間のかかる作業') return delayed;
+        if (target !== 'second') throw new Error('unexpected proposal');
+        answered = true; return '別のBotの応答';
+      });
+      ipcMain.handle('stopChat', () => release('停止'));
+      ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
+        { id: '1', role: 'tools', calls: [{ id: 'tool', state: 'ok', name: 'lookup', input: 'query: •••', ms: 150, result: '3 件' }] },
+        { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
+      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '別のBotの応答' }, { id: '5', role: 'assistant', text: '続きの返答' }] : [] }));
+    }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
+    await page.getByRole('button', { name: /Inbox/ }).click();
+    await page.getByRole('button', { name: /あおい さん/ }).click();
+    await page.locator('.operations > summary').click();
+    await page.locator('.operation > summary').click();
+    await page.getByText('結果：3 件').waitFor();
+    await desktop.evaluate(({ ipcMain }, bot) => {
+      ipcMain.removeHandler('handoff');
+      ipcMain.handle('handoff', (_, source, job, recipient, batch) => {
+        if (source !== bot || job !== 'old' || recipient !== 'second' || batch !== 0) throw new Error('wrong handoff');
+      });
+    }, bot);
+    await page.locator('.work-card').click();
+    assert.equal(await page.locator('.activity').getByText('統合前の仕事').count(), 0);
+    await page.getByText('別の Bot に引き継ぐ').click();
+    await page.getByLabel('引き継ぎ先').selectOption('second');
+    await page.getByRole('button', { name: '引き継いで再開' }).click();
+    await page.getByText('もう一人 に引き継ぎました。').waitFor();
+    await page.getByRole('button', { name: '閉じる', exact: true }).click();
+    await page.getByLabel('メッセージ').fill('では再開して');
+    await page.getByRole('button', { name: '送信 ↑' }).click();
+    await page.getByText('既存の仕事を再開済み').waitFor();
+    await page.getByLabel('メッセージ').fill('時間のかかる作業');
+    await page.getByRole('button', { name: '送信 ↑' }).click();
+    await page.getByRole('button', { name: '応答を停止' }).waitFor();
+    await page.getByRole('button', { name: 'もう一人' }).click();
+    await page.getByLabel('メッセージ').fill('すぐ終わる作業');
+    await page.getByRole('button', { name: '送信 ↑' }).click();
+    await page.getByText('別のBotの応答').waitFor();
+    await page.getByRole('button', { name: '送信 ↑' }).waitFor();
+    assert.equal(await page.locator('.assistant img.avatar').count(), 2);
+    await page.locator('.assistant img.avatar').first().evaluate(img => img.decode());
+    assert.equal(await page.locator('.user .bubble').count(), 1);
+    const left = await page.locator('.assistant .bubble').first().boundingBox();
+    const right = await page.locator('.user .bubble').boundingBox();
+    const icon = await page.locator('.assistant img.avatar').first().boundingBox();
+    assert.ok(icon.x + icon.width < left.x && left.x < right.x);
+    await page.getByRole('button', { name: /あおい さん/ }).click();
+    await page.getByRole('button', { name: '応答を停止' }).click();
+    await page.getByRole('button', { name: '送信 ↑' }).waitFor();
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
     assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
     console.log('Desktop smoke passed');

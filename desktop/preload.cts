@@ -5,21 +5,36 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'list' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'settings' | 'saveSetting' | 'mcpSettings' | 'inbox' | 'worker' | 'decide' | 'automaticMemory'> & {
-  create: Core['createNamed'];
+export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'settings' | 'saveSetting' | 'mcpSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+  list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
+  avatar(bot: string, reset: boolean): Promise<boolean>;
+  chooseDraftAvatar(): Promise<{ token: string; preview: string } | undefined>;
+  create(name: string, model: string, purpose: string, avatarToken?: string): Promise<string>;
   connections(bot: string): Promise<Connections>;
   connect(bot: string, action: z.infer<typeof Action>): Promise<boolean>;
-  startup(enabled?: boolean): Promise<boolean | null>;
+  startup(enabled?: boolean): Promise<import('./startup.ts').StartupState>;
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
-  chat(id: string, message: string, onProgress: (value: Progress) => void): Promise<string>;
+  chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string): Promise<string>;
   models(): Promise<string[]>;
   onTick(callback: (error: string) => void): () => void;
 };
 const bridge: Bridge = {
   list: () => ipcRenderer.invoke('list'),
+  avatar: (bot, reset) => ipcRenderer.invoke('avatar', bot, reset),
   models: () => ipcRenderer.invoke('models'),
   history: id => ipcRenderer.invoke('history', id),
-  create: (name, model, purpose) => ipcRenderer.invoke('create', name, model, purpose),
+  handoff: (bot, key, target, batch) => ipcRenderer.invoke('handoff', bot, key, target, batch),
+  groups: () => ipcRenderer.invoke('groups'),
+  createGroup: (name, ids) => ipcRenderer.invoke('createGroup', name, ids),
+  groupHistory: room => ipcRenderer.invoke('groupHistory', room),
+  postGroup: (room, message, mentions, request) => ipcRenderer.invoke('postGroup', room, message, mentions, request),
+  createThread: (id, title) => ipcRenderer.invoke('createThread', id, title),
+  timeline: (id, thread) => ipcRenderer.invoke('timeline', id, thread),
+  jobTrace: (bot, id, batch) => ipcRenderer.invoke('jobTrace', bot, id, batch),
+  guideJob: (bot, id, message) => ipcRenderer.invoke('guideJob', bot, id, message),
+  stopChat: (bot, thread) => ipcRenderer.invoke('stopChat', bot, thread),
+  chooseDraftAvatar: () => ipcRenderer.invoke('chooseDraftAvatar'),
+  create: (name, model, purpose, token) => ipcRenderer.invoke('create', name, model, purpose, token),
   settings: id => ipcRenderer.invoke('settings', id),
   saveSetting: (id, field, previous, value) => ipcRenderer.invoke('saveSetting', id, field, previous, value),
   connections: id => ipcRenderer.invoke('connections', id),
@@ -27,18 +42,18 @@ const bridge: Bridge = {
   mcpSettings: id => ipcRenderer.invoke('mcpSettings', id),
   changeMcp: (id, change) => ipcRenderer.invoke('changeMcp', id, change),
   startup: enabled => ipcRenderer.invoke('startup', enabled),
-  automaticMemory: (id, enabled) => ipcRenderer.invoke('automaticMemory', id, enabled),
+  approvalMode: (id, mode) => ipcRenderer.invoke('approvalMode', id, mode),
   inbox: () => ipcRenderer.invoke('inbox'),
-  worker: (bot, text) => ipcRenderer.invoke('worker', bot, text),
-  decide: (id, approve) => ipcRenderer.invoke('decide', id, approve),
+  controlJob: (bot, id, action, decision) => ipcRenderer.invoke('controlJob', bot, id, action, decision),
+  decide: (bot, id, approve, separate) => ipcRenderer.invoke('decide', bot, id, approve, separate),
   rules: id => ipcRenderer.invoke('rules', id),
   setEnabled: (id, rule, enabled) => ipcRenderer.invoke('setEnabled', id, rule, enabled),
   mcpTools: id => ipcRenderer.invoke('mcpTools', id),
-  async chat(id, message, onProgress) {
+  async chat(id, message, onProgress, delivery = 'followUp', thread) {
     const request = crypto.randomUUID();
     const listener = (_: unknown, key: string, value: Progress) => { if (key === request) onProgress(value); };
     ipcRenderer.on('progress', listener);
-    try { return await ipcRenderer.invoke('chat', id, message, request); }
+    try { return await ipcRenderer.invoke('chat', id, message, request, delivery, thread); }
     finally { ipcRenderer.removeListener('progress', listener); }
   },
   runs: () => ipcRenderer.invoke('runs'),

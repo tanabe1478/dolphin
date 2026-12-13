@@ -5,11 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Models } from '@earendil-works/pi-ai/models';
 import {
-  AssistantEntry, configure, createRegistry, defineDoc, defineExtension, Harness, section,
+  AssistantEntry, configure, createRegistry, defineDoc, defineExtension, Harness, LiveDoc, section,
   type ConversationId, type TaskId, type EntryId, type LiveState, type ConversationView,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 
+import { groupChats } from './groups.ts';
+import { Inbox, jobTools } from './jobs.ts';
+import { timeline } from './activity.ts';
 import { inbox, inboxTool } from './inbox.ts';
 import { automations, automationTool, AutomationState } from './automations.ts';
 import { changeMcp, loadMcp, mcpSettings, type Connectors } from './mcp.ts';
@@ -24,7 +27,14 @@ function nameOf(input: string) {
   return name;
 }
 
-type Bot = { id: string; displayName?: string; provider: string; modelId: string; home: ConversationId };
+type Thread = { key: string; title: string; home: ConversationId };
+type Bot = { id: string; displayName?: string; provider: string; modelId: string; home: ConversationId; threads?: Thread[] };
+function chatHome(bot: Bot, key?: string) {
+  if (key === undefined) return bot.home;
+  const thread = bot.threads?.find(t => t.key === key);
+  if (!thread) throw new Error('この Bot の会話ではありません。');
+  return thread.home;
+}
 const Catalog = defineDoc<{ bots: Bot[] }>({
   kind: 'dolphin.catalog', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
   initial: () => ({ bots: [] }), checkpointWhen: () => true,
@@ -64,19 +74,32 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       sections: [section('identity', ({ agent }) => agent.cwd ? identity(agent.cwd) : undefined)],
     }));
     registry.install(Events);
-    const mcp = await loadMcp(base, connectors);
+    const jobs = jobTools(bot => automation.list(bot));
+    registry.install(defineExtension({ name: 'dolphin.jobs', tools: [jobs.status, jobs.update], sections: [jobs.instructions] }));
+    const mcp = await loadMcp(base, connectors, jobs.beforeCall);
     registry.install(mcp.extension);
     const manager = automationTool(base, mcp.allowed);
-    const proposals = inboxTool();
+    const proposals = inboxTool(mode === 'desktop', async name => (await list()).find(b => b.displayName === name)?.id);
     registry.install(defineExtension({ name: 'dolphin.management', tools: [manager.tool, proposals.tool] }));
     const host = mode === 'interactive' ? undefined : tickHost();
     const storage = await openNodeSqliteStorage(join(base, 'dolphin.sqlite'));
-    const harness = await Harness.open(storage, { models, registry, onWake: host?.onWake }, ctx);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let desktopRunning = false;
+    function arm(at?: number) {
+      clearTimeout(timer);
+      if (mode === 'desktop' && desktopRunning && at !== undefined) {
+        timer = setTimeout(() => harness.resume(), Math.min(2_147_483_647, Math.max(1, at - Date.now())));
+      }
+    }
+    const harness: Harness = await Harness.open(storage, { models, registry, onWake: host ? wake => {
+      host.onWake(); arm(wake.at);
+    } : undefined }, ctx);
     const close = async () => {
+      desktopRunning = false; clearTimeout(timer);
       try { await harness.close(ctx); } finally { await mcp.close(); lease.close(); }
     };
     const root = await harness.root(ctx).catch(async error => { await harness.close(ctx); throw error; });
-    const list = () => root.commit(async tx => (await tx.doc(Catalog, root.id)).bots.map(b => ({ ...b, displayName: b.displayName ?? b.id })), ctx);
+    const list = () => root.commit(async tx => (await tx.doc(Catalog, root.id)).bots.map(b => ({ ...b, threads: b.threads?.map(t => ({ ...t })), displayName: b.displayName ?? b.id })), ctx);
     const get = async (id: string) => {
       const bot = (await list()).find(b => b.id === id);
       if (!bot) throw new Error(`Botが見つかりません: ${id}`);
@@ -85,17 +108,20 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
     // resume() can run other homes too. Bind all permissions before any task runs.
     let preparing: Promise<void> | undefined;
     const prepare = () => mode === 'desktop' ? (preparing ??= bindAll()) : bindAll();
+    async function bindChat(id: string, conversation: ConversationId) {
+      const home = await harness.conversation(conversation, ctx);
+      if (!home) throw new Error(`会話が見つかりません: ${id}`);
+      manager.bind(conversation, id, root.id);
+      proposals.bind(conversation, id, root.id);
+      jobs.bind(id, conversation, root.id);
+      const tools = [...mcp.bind(id, conversation), manager.tool, proposals.tool, jobs.status];
+      const current = (await home.agent(ctx)).tools;
+      if (current.length !== tools.length || current.some((tool, i) => tool.name !== tools[i].name)) await home.configure({ tools }, ctx);
+    }
     async function bindAll() {
       for (const bot of await list()) {
-        const home = await harness.conversation(bot.home, ctx);
-        if (!home) throw new Error(`Home Chatが見つかりません: ${bot.id}`);
-        manager.bind(bot.home, bot.id, root.id);
-        proposals.bind(bot.home, bot.id, root.id);
-        const tools = [...mcp.bind(bot.id, bot.home), manager.tool, proposals.tool];
-        const current = (await home.agent(ctx)).tools;
-        if (current.length !== tools.length || current.some((tool, i) => tool.name !== tools[i].name)) {
-          await home.configure({ tools }, ctx);
-        }
+        await bindChat(bot.id, bot.home);
+        for (const thread of bot.threads ?? []) await bindChat(bot.id, thread.home);
       }
       await work.prepare();
     }
@@ -103,7 +129,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       const home = await harness.conversation((await get(id)).home, ctx);
       if (!home) throw new Error('Home Chatが見つかりません。');
       return home;
-    }, mcp.probe, mcp.allowed);
+    }, mcp.probe, mcp.allowed, (tx, bot): Promise<boolean> => work.busy(tx, bot));
     const drain = async () => {
       if (!host) throw new Error('tickモードで起動してください。');
       return Promise.race([host.drain(harness), harness.closed.then(() => { throw new Error('実行中にストレージが終了しました。'); })]);
@@ -113,9 +139,48 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       return answer?.model?.flatMap(message => message.role === 'assistant'
         ? message.content.flatMap(part => part.type === 'text' ? [part.text] : []) : []).join('') ?? '';
     };
-    const work = inbox(root, harness, async id => ({ ...await get(id), dir: folder(base, id) }), mcp.bind, answerText);
+    const rooms = groupChats(root, harness, get, id => readFile(join(folder(base, id), 'SOUL.md'), 'utf8'), answerText);
+    const work = inbox(root, harness, async id => ({ ...await get(id), dir: folder(base, id) }), (bot, conversation) => {
+      jobs.bind(bot, conversation, root.id, true);
+      return [...mcp.bind(bot, conversation), jobs.status, jobs.update];
+    }, answerText);
     return {
-      inbox: work.entries, decide: work.decide, worker: work.worker, automaticMemory: work.automatic,
+      groups: rooms.groups, createGroup: rooms.createGroup, postGroup: rooms.postGroup, groupHistory: rooms.groupHistory,
+      async createThread(id: string, name: string) {
+        const title = name.trim().normalize('NFC');
+        if (!title || title.length > 80 || /[\r\n]/.test(title)) throw new Error('会話名は1〜80文字で入力してください。');
+        const key = randomUUID();
+        const home = await root.commit(async tx => {
+          const bot = (await tx.doc(Catalog, root.id)).bots.find(b => b.id === id);
+          if (!bot) throw new Error('Botが見つかりません。');
+          if (title === 'ホーム' || bot.threads?.some(t => t.title === title)) throw new Error('この会話名は使用中です。');
+          const newChat = await tx.createConversation({ ownership: { kind: 'ownerless' } });
+          await configure(tx, newChat.id, { model: { provider: bot.provider, modelId: bot.modelId }, cwd: folder(base, id), tools: [] });
+          bot.threads ??= [];
+          bot.threads.push({ key, title, home: newChat.id });
+          return newChat.id;
+        }, ctx);
+        await bindChat(id, home);
+        return key;
+      },
+      async timeline(id: string, thread?: string) { return timeline(harness, chatHome(await get(id), thread)); },
+      async jobTrace(bot: string, id: string, batch?: number) {
+        const job = (await harness.snapshot(Inbox, root.id, ctx))?.items.find(i => i.bot === bot && i.id === id && i.kind === 'worker');
+        const conversation = batch === undefined ? job?.conversation : job?.log?.find(l => l.batch === batch)?.conversation;
+        if (!conversation) throw new Error('仕事の履歴が見つかりません。');
+        return (await timeline(harness, conversation, true)).rows.flatMap(r => r.calls ?? []);
+      },
+      guideJob: work.guide, handoff: work.handoff, consolidateJobs: work.consolidate,
+      async stopChat(id: string, thread?: string) {
+        await prepare();
+        const chat = await harness.conversation(chatHome(await get(id), thread), ctx);
+        if (chat) await chat.abort(ctx);
+      },
+      async controlJob(...args: Parameters<typeof work.control>) {
+        await prepare();
+        await work.control(...args);
+      },
+      inbox: work.entries, decide: work.decide, worker: work.worker, automaticMemory: work.automatic, approvalMode: work.approvalMode,
       close, list, rules: automation.list, setEnabled: automation.setEnabled,
       async settings(id: string) {
         const bot = await get(id);
@@ -141,7 +206,9 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           await root.commit(async tx => {
             const record = (await tx.doc(Catalog, root.id)).bots.find(b => b.id === id)!;
             checkVersion(`${record.provider}/${record.modelId}`, previous);
-            await configure(tx, bot.home, { model: { provider, modelId } });
+            const homes = [record.home, ...record.threads?.map(t => t.home) ?? []];
+            for (const home of homes) if ((await tx.doc(LiveDoc, home)).run) throw new Error('応答・承認が終わってからモデルを変更してください。');
+            for (const home of homes) await configure(tx, home, { model: { provider, modelId } });
             record.provider = provider;
             record.modelId = modelId;
           }, ctx);
@@ -160,7 +227,8 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         const home = await harness.conversation((await get(id)).home, ctx);
         if (!home) throw new Error('Home Chatが見つかりません。');
         const page = await home.entries({ order: 'descending' }, 200, undefined, ctx);
-        return [...page.items].reverse().flatMap(entry => (entry.model ?? []).flatMap(message => {
+        return [...page.items].reverse().flatMap(entry => entry.kind === 'dolphin.report'
+          ? [{ role: 'assistant', text: typeof entry.data === 'string' ? entry.data : String((entry.data as { text?: string })?.text ?? '') }] : (entry.model ?? []).flatMap(message => {
           if (message.role !== 'assistant' && message.role !== 'user') return [];
           const text = typeof message.content === 'string' ? message.content : message.content
             .flatMap(part => part.type === 'text' ? [part.text] : []).join('');
@@ -171,12 +239,19 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await get(id);
         return mcp.list(id);
       },
-      async tick() {
+      async tick(onStarted?: () => void) {
         if (!host) throw new Error('tickモードで起動してください。');
         await prepare();
+        await work.saveAutomatic();
         const { next, errors } = await automation.poll();
+        await rooms.dispatch();
+        await work.dispatch();
+        if (harness.wake().active) onStarted?.();
         const wake = await drain();
-        const at = Math.min(next, wake.at ?? Infinity);
+        await rooms.settle();
+        await work.reconcile();
+        await work.saveAutomatic();
+        const at = Math.min(next, wake.at ?? Infinity, await work.next());
         return { active: wake.active, ...(Number.isFinite(at) ? { at } : {}), ...(errors.length ? { errors } : {}) };
       },
       async webhook(id: string, event: string, accepted: (submission: number, duplicate: boolean) => void) {
@@ -186,6 +261,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (!receipt) return false;
         accepted(receipt.submission, receipt.duplicate);
         await drain();
+        await work.reconcile();
         return true;
       },
       async runs() {
@@ -214,12 +290,12 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (record.type === 'input' && record.status === 'done') return { status: 'done', text: await answerText(record.answer) };
         return { status: record.status, reason: 'reason' in record ? record.reason : undefined };
       },
-      async createNamed(displayName: string, model: string, purpose: string) {
+      async createNamed(displayName: string, model: string, purpose: string, avatar?: Buffer) {
         const id = `bot-${randomUUID()}`;
-        await this.create(id, model, purpose, displayName);
+        await this.create(id, model, purpose, displayName, avatar);
         return id;
       },
-      async create(id: string, model: string, purpose: string, displayName?: string) {
+      async create(id: string, model: string, purpose: string, displayName?: string, avatar?: Buffer) {
         const dir = folder(base, id);
         const name = nameOf(displayName ?? id);
         const [provider, ...rest] = model.split('/');
@@ -232,6 +308,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await mkdir(dir, { mode: 0o700 });
         await writeFile(join(dir, 'SOUL.md'), `# ${displayName === undefined ? id : '役割'}\n\n${purpose}\n`, { flag: 'wx' });
         await writeFile(join(dir, 'MEMORY.md'), '# Memory\n', { flag: 'wx' });
+        if (avatar) await writeFile(join(dir, 'avatar.png'), avatar, { flag: 'wx', mode: 0o600 });
         await harness.createConversation({
           ownership: { kind: 'ownerless' }, agent: { model: { provider, modelId }, cwd: dir, tools: [] },
           init: async (tx, home) => {
@@ -244,9 +321,9 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (!fact.trim() || /[\r\n]/.test(fact)) throw new Error('記憶は1行で指定してください。');
         await appendFile(join(folder(base, id), 'MEMORY.md'), `- ${new Date().toISOString().slice(0, 10)} ${fact}\n`);
       },
-      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void) {
+      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void, delivery: 'steer' | 'followUp' = 'followUp', thread?: string) {
         const bot = await get(id);
-        const chat = await harness.conversation(bot.home, ctx);
+        const chat = await harness.conversation(chatHome(bot, thread), ctx);
         if (!chat) throw new Error('Home Chatが見つかりません。');
         if (mode === 'tick' || /^(timer|auto):/.test(requestId)) throw new Error('予約用の実行モード・IDは使用できません。');
         if (!text.trim() || !requestId.trim()) throw new Error('入力とリクエストIDは必須です。');
@@ -255,11 +332,18 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (!await models.getAuth(model)) throw new Error(`認証が必要です。Pi で /login ${bot.provider} を実行してください。`);
         await identity(folder(base, id));
         await prepare();
+        desktopRunning = true;
+        arm(harness.wake().at);
         harness.resume();
-        const submission = await chat.submit({ type: 'input', content: text, requestId }, ctx);
+        const submission = await chat.submit({ type: 'input', content: text, requestId, whenBusy: delivery,
+          ...(delivery === 'steer' ? { whenIdle: 'reject' as const } : {}) }, ctx);
+        // Release the desktop IPC call and SQLite lease while a durable proposal sleeps.
+        const parked = Promise.withResolvers<undefined>();
         function publish(view: ConversationView) {
           const live = view.docs['pi.live'] as LiveState | undefined;
           if (!live?.run?.inputs.includes(submission.id)) return;
+          if (mode === 'desktop' && live.tools?.some(t => t.name === 'propose' && t.status === 'sleeping') &&
+              !live.tools.some(t => t.status === 'running')) parked.resolve(undefined);
           const generation = live.generation;
           if (!generation?.message && !generation?.retry && !live.tools?.length) return;
           progress?.({
@@ -268,15 +352,16 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
             retryAt: generation?.retry?.at,
           });
         }
-        const observation = progress ? await harness.observeConversation(chat.id, {
+        const observation = progress || mode === 'desktop' ? await harness.observeConversation(chat.id, {
           advance(call) { if (call.kind === 'value') publish(call.value); }, end() {},
         }, ctx) : undefined;
         const result = await (async () => {
           try {
             if (observation) publish(observation.value);
-            return await submission.wait(ctx);
+            return await Promise.race([submission.wait(ctx), parked.promise]);
           } finally { observation?.detach(); }
         })();
+        if (!result) return '';
         if (result.status !== 'done' || result.type !== 'input') {
           throw new Error(`応答なし: ${'reason' in result ? result.reason : result.status}`);
         }

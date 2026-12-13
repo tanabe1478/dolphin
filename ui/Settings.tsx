@@ -6,17 +6,84 @@ type Settings = Awaited<ReturnType<Bridge['settings']>>;
 type Servers = Awaited<ReturnType<Bridge['mcpSettings']>>;
 const labels = { displayName: '表示名', model: 'モデル', soul: '人格 · SOUL.md', memory: '長期記憶 · MEMORY.md' };
 
-export function BotSettings({ bot, models, refresh }: { bot: string; models: string[]; refresh: () => void }) {
-  const [automatic, setAutomatic] = useState<boolean>();
+export function ModelOptions({ models, unavailable = false }: { models: string[]; unavailable?: boolean }) {
+  const groups = Map.groupBy(models, model => model.split('/')[0]);
+  return <>
+    <option value="" disabled>{!models.length ? '認証済みモデルなし · Pi のログイン設定を確認' : unavailable ? '現在のモデルは利用できません。選び直してください' : '認証済みのモデルを選択'}</option>
+    {[...groups].map(([provider, entries]) => <optgroup key={provider} label={provider}>
+      {entries.map(model => <option key={model} value={model}>{model}</option>)}
+    </optgroup>)}
+  </>;
+}
+
+export function ModelPicker({ bot, current, locked, refresh }: {
+  bot: string; current: string; locked: boolean; refresh: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [models, setModels] = useState<string[]>();
+  const [query, setQuery] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const popup = React.useRef<HTMLDivElement>(null);
+  const search = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    setQuery(''); setModels(undefined); setError(''); search.current?.focus();
+    api.models().then(list => { if (!stale) setModels(list); }).catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [open]);
+  async function choose(model: string) {
+    if (saving || locked || model === current) return;
+    setSaving(true); setError('');
+    try {
+      await api.saveSetting(bot, 'model', current, model);
+      popup.current?.hidePopover();
+      refresh();
+    } catch (e) { setError(String(e)); }
+    finally { setSaving(false); }
+  }
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  const matches = models?.filter(m => terms.every(term => m.toLowerCase().includes(term))) ?? [];
+  return <>
+    <button type="button" className="model-trigger" popoverTarget="model-menu" aria-label={`モデルを変更：${current}`}>
+      {saving ? 'モデルを変更中…' : current} ▾
+    </button>
+    <div id="model-menu" popover="auto" ref={popup} onToggle={e => setOpen(e.newState === 'open')}>
+      <label>モデルを検索<input type="search" ref={search} value={query} onChange={e => setQuery(e.target.value)} placeholder="プロバイダー名・モデル名"/></label>
+      <small role="status">{locked ? '応答・承認が終わってから変更できます。' : '選んだモデルは、この Bot の次の返信から使います。'}</small>
+      {error && <p role="alert">{error}</p>}
+      {!matches.length && !error && <p>{!models ? '読み込み中…' : !models.length ? 'Pi の認証設定を確認してください。' : '一致するモデルはありません。'}</p>}
+      {[...Map.groupBy(matches, m => m.split('/')[0])].map(([provider, entries]) => <section key={provider}>
+        <b>{provider}</b>
+        {entries.map(m => <button key={m} type="button" aria-label={m} aria-pressed={m === current}
+          disabled={locked || saving || m === current} onClick={() => void choose(m)}>
+          {m.slice(provider.length + 1)}{m === current && ' ✓'}
+        </button>)}
+      </section>)}
+    </div>
+  </>;
+}
+
+export function BotSettings({ bot, avatar, models, refresh }: { bot: string; avatar?: string; models: string[]; refresh: () => void }) {
   const [saved, setSaved] = useState<Settings>();
   const [draft, setDraft] = useState<Settings>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   useEffect(() => {
-    api.automaticMemory(bot).then(setAutomatic).catch(e => setError(String(e)));
     api.settings(bot).then(data => { setSaved(data); setDraft(data); }).catch(e => setError(String(e)));
   }, [bot]);
+  async function changeAvatar(reset: boolean) {
+    setPending(true); setError(''); setStatus('');
+    try {
+      if (await api.avatar(bot, reset)) {
+        refresh();
+        setStatus(reset ? 'アイコンを初期状態に戻しました。' : 'アイコンを保存しました。');
+      }
+    } catch (e) { setError(String(e)); }
+    finally { setPending(false); }
+  }
   async function save(field: keyof Settings) {
     if (!saved || !draft || pending) return;
     setPending(true); setError(''); setStatus('');
@@ -34,12 +101,12 @@ export function BotSettings({ bot, models, refresh }: { bot: string; models: str
     <h2>Bot 設定</h2>
     <p>保存した項目は次の実行から反映されます。会話履歴は残ります。人格と長期記憶はモデルに送信されるため、秘密情報を入力しないでください。</p>
     <div role="alert">{error}</div><div role="status">{status}</div>
-    <input id="auto-memory" type="checkbox" disabled={pending || automatic === undefined} checked={automatic ?? false}
-      aria-describedby="memory-help" onChange={e => {
-        setPending(true); setError('');
-        api.automaticMemory(bot, e.target.checked).then(setAutomatic).catch(e => setError(String(e))).finally(() => setPending(false));
-      }}/><label htmlFor="auto-memory">記憶候補を確認なしで自動保存する</label>
-    <small id="memory-help">オフの場合は Inbox で承認します。オンの場合、直接のチャットでモデルが提案した内容がそのまま長期記憶に追加されます。</small>
+    <div className="avatar-picker">
+      {avatar && <img className="avatar" src={avatar} alt="現在のアイコン"/>}
+      <button type="button" disabled={pending} onClick={() => void changeAvatar(false)}>アイコンを選択</button>
+      {avatar && <button type="button" disabled={pending} onClick={() => void changeAvatar(true)}>初期状態に戻す</button>}
+      <small>PNG・JPEG、8 MB 以下。中央を正方形に切り抜いてこの端末に保存します。</small>
+    </div>
     {draft && (['displayName', 'model', 'soul', 'memory'] as const).map(field => {
       const props = { name: field, id: field, value: draft[field], disabled: pending,
         onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -47,11 +114,10 @@ export function BotSettings({ bot, models, refresh }: { bot: string; models: str
         } };
       return <form key={field} aria-labelledby={`${field}-label`} method="post" onSubmit={e => { e.preventDefault(); void save(field); }}>
         <label id={`${field}-label`} htmlFor={field}>{labels[field]}</label>
-        {field === 'displayName' ? <input {...props} maxLength={100} required/> : field === 'model' ? <select {...props}>
-          {!models.includes(draft.model) && <option>{draft.model}</option>}
-          {models.map(m => <option key={m}>{m}</option>)}
+        {field === 'displayName' ? <input {...props} maxLength={100} required/> : field === 'model' ? <select {...props} required value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length}>
+          <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>
         </select> : <textarea {...props} rows={7} required={field === 'soul'}/>}
-        <button type="submit" disabled={pending || draft[field] === saved?.[field]}>{labels[field]} を保存</button>
+        <button type="submit" disabled={pending || draft[field] === saved?.[field] || (field === 'model' && !models.includes(draft.model))}>{labels[field]} を保存</button>
       </form>;
     })}
   </section>;

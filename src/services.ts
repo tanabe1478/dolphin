@@ -5,6 +5,6 @@ export const googleServices = {
 export type Service = keyof typeof googleServices;
 export type Access = Partial<Record<Service, 'read' | 'write'>>;
 export type Connections = {
-  google?: { email: string; access: Access };
-  linear?: { write: boolean; tools: string[] };
+  google?: { email: string; access: Access; method: 'oauth' | 'gws' };
+  linear?: { method: 'oauth' | 'key'; write: boolean; tools: string[] };
 };

@@ -10,14 +10,21 @@ const writes: Partial<Record<Service, string>> = {
 
 export function Services({ bot, name, changed }: { bot: string; name: string; changed: () => void }) {
   const [connections, setConnections] = useState<Connections>();
+  const [method, setMethod] = useState<'gws' | 'oauth'>('gws');
+  const [linearMethod, setLinearMethod] = useState<'oauth' | 'key'>('oauth');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { api.connections(bot).then(setConnections).catch(e => setError(String(e))); }, [bot]);
+  useEffect(() => { api.connections(bot).then(data => {
+    setConnections(data); setMethod(data.google?.method ?? 'gws');
+  }).catch(e => setError(String(e))); }, [bot]);
   async function connect(action: Parameters<Bridge['connect']>[1]) {
     if (busy) return;
     setBusy(true); setError('');
-    setStatus(action.kind === 'google' ? 'JSON を選択し、ブラウザで Google にログインしてください。' : '処理中…');
+    setStatus(action.kind === 'linearOAuth' ? 'ブラウザで Linear のワークスペースと権限を選択し、Dolphin に戻ってください。'
+      : action.kind !== 'google' ? '処理中…' : action.method === 'gws'
+      ? 'gws の認証を確認中です。再ログインが必要な場合は確認画面が開きます。'
+      : 'JSON を選択し、ブラウザで Google にログインしてください。');
     try {
       const ok = await api.connect(bot, action);
       if (!ok) { setStatus('キャンセルしました。'); return; }
@@ -34,14 +41,22 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
     <div role="status">{status}</div><div role="alert">{error}</div>
     {connections && <div className="services">
       <details>
-        <summary>Google Workspace <small>{google?.email ?? '未接続'}</small></summary>
+        <summary>Google Workspace <small>{google ? `${google.email} · ${google.method === 'gws' ? 'gws' : 'OAuth'}` : '未接続'}</small></summary>
         <form key={JSON.stringify(google)} method="post" aria-label="Google Workspace 連携" onSubmit={event => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
           const access = Object.fromEntries(options.map(([key]) => [key, data.get(key)]).filter(([, value]) => value));
-          void connect({ kind: 'google', access });
+          void connect({ kind: 'google', access, method });
         }}>
-          <p>Google Cloud で使用する API を有効にし、デスクトップアプリ用 OAuth クライアントの JSON を用意します。変更時は再認証してください。</p>
+          <fieldset disabled={busy} className="auth-method">
+            <legend>接続方法</legend>
+            <div><input type="radio" name="method" value="gws" id="method-gws" checked={method === 'gws'} onChange={() => setMethod('gws')}/>
+              <label htmlFor="method-gws">既存の Google Workspace CLI（gws）を利用</label></div>
+            <div><input type="radio" name="method" value="oauth" id="method-oauth" checked={method === 'oauth'} onChange={() => setMethod('oauth')}/>
+              <label htmlFor="method-oauth">OAuth クライアント JSON を利用</label></div>
+          </fieldset>
+          {method === 'gws' ? <p>Pi などと共有する gws のログインを使います。認証情報はコピーしません。利用するサービスと権限を選んでください。</p>
+            : <p>Google Cloud で使用する API を有効にし、デスクトップアプリ用 OAuth クライアントの JSON を用意します。変更時は再認証してください。</p>}
           {options.map(([key, label]) => <div className="permission" key={key}>
             <label htmlFor={`google-${key}`}>{label}</label>
             <select disabled={busy} name={key} id={`google-${key}`} defaultValue={google?.access[key] ?? ''}>
@@ -49,23 +64,33 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
               {writes[key] && <option value="write">読み取り ＋ {writes[key]}</option>}
             </select>
           </div>)}
-          <button type="submit" disabled={busy}>JSON を選択して Google に接続</button>
+          <button type="submit" disabled={busy}>{method === 'gws' ? 'gws で接続' : 'JSON を選択して Google に接続'}</button>
           {google && <button type="button" className="danger" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'google' })}>Google を解除</button>}
         </form>
       </details>
       <details>
-        <summary>Linear <small>{linear ? `${linear.write ? '書き込み可' : '読み取り専用'} · ${linear.tools.length} ツール` : '未接続'}</small></summary>
+        <summary>Linear <small>{linear ? `${linear.method === 'oauth' ? 'OAuth' : 'API キー'} · ${linear.write ? '書き込み可' : '読み取り専用'} · ${linear.tools.length} ツール` : '未接続'}</small></summary>
         <form method="post" aria-label="Linear 連携" onSubmit={event => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
+          const write = data.has('write');
           event.currentTarget.reset();
-          void connect({ kind: 'linear', key: String(data.get('key')), write: data.has('write') });
+          void connect(linearMethod === 'oauth' ? { kind: 'linearOAuth', write } : { kind: 'linear', key: String(data.get('key')), write });
         }}>
-          <label htmlFor="linear-key">Linear API キー（必須）</label>
-          <small id="linear-help">Linear の Settings → Security & access から発行してください。キーは OS の暗号化機能で保存します。</small>
-          <input type="password" id="linear-key" name="key" autoComplete="off" aria-describedby="linear-help" required disabled={busy}/>
+          <fieldset disabled={busy} className="auth-method">
+            <legend>Linear の接続方法</legend>
+            <div><input type="radio" name="linear-method" id="linear-oauth" value="oauth" checked={linearMethod === 'oauth'} onChange={() => setLinearMethod('oauth')}/>
+              <label htmlFor="linear-oauth">ブラウザでログイン（OAuth 2.1）</label></div>
+            <div><input type="radio" name="linear-method" id="linear-api" value="key" checked={linearMethod === 'key'} onChange={() => setLinearMethod('key')}/>
+              <label htmlFor="linear-api">Linear API キーを利用</label></div>
+          </fieldset>
+          {linearMethod === 'oauth' ? <p>API キーは不要です。ブラウザでワークスペースを選択し、アクセスを許可してください。</p> : <>
+            <label htmlFor="linear-key">Linear API キー（必須）</label>
+            <small id="linear-help">Linear の Settings → Security & access から発行してください。キーは OS の暗号化機能で保存します。</small>
+            <input type="password" id="linear-key" name="key" autoComplete="off" aria-describedby="linear-help" required disabled={busy}/>
+          </>}
           <div><input type="checkbox" id="linear-write" name="write" disabled={busy}/><label htmlFor="linear-write">書き込みを含む公式 MCP ツールを許可</label></div>
-          <button type="submit" disabled={busy}>Linear に接続</button>
+          <button type="submit" disabled={busy}>{linearMethod === 'oauth' ? 'ブラウザで Linear に接続' : 'Linear に接続'}</button>
           {linear && <button type="button" className="danger" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'linear' })}>Linear を解除</button>}
         </form>
       </details>

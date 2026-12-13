@@ -7,7 +7,7 @@ import { expect, test } from 'vitest';
 test('CLI uses the selected Pi profile for Codex without printing credentials', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dolphin-auth-'));
   const run = (...args: string[]) => spawnSync(process.execPath, args, {
-    env: { ...process.env, PI_CODING_AGENT_DIR: dir, DOLPHIN_HOME: join(dir, 'data') },
+    env: { ...process.env, OPENAI_API_KEY: '', OPENCODE_GO_API_KEY: '', PI_CODING_AGENT_DIR: dir, DOLPHIN_HOME: join(dir, 'data') },
     encoding: 'utf8', timeout: 10000,
   });
   try {
@@ -15,8 +15,14 @@ test('CLI uses the selected Pi profile for Codex without printing credentials', 
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain('/login openai-codex');
     await writeFile(join(dir, 'auth.json'), JSON.stringify({
+      'opencode-go': { type: 'api_key', key: 'fake-go-key' },
       'openai-codex': { type: 'oauth', access: 'fake-access', refresh: 'fake-refresh', expires: Date.now() + 3600000 },
     }));
+    const available = run('src/cli.ts', 'models');
+    expect(available.status, available.stderr).toBe(0);
+    expect(available.stdout).toMatch(/^openai-codex\//m);
+    expect(available.stdout).toMatch(/^opencode-go\//m);
+    expect(available.stdout).not.toMatch(/^openai\/|fake-go-key|fake-access|fake-refresh/m);
     const configured = run('src/cli.ts', 'auth');
     expect(configured.status, configured.stderr).toBe(0);
     expect(configured.stdout).toContain('OAuth');
