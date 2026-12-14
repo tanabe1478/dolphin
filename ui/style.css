@@ -144,6 +144,12 @@ h1 .avatar { width: 2.25rem; height: 2.25rem }
 .panel form { border-top: 1px solid #dae3ec; margin: 1rem 0; padding: 1rem 0; grid-template-columns: minmax(0,1fr) }
 .panel form button { justify-self: start }
 .panel .danger { background: #9f3333 }
+.workspace fieldset { display: flex; flex-wrap: wrap; gap: 0 1.25rem; min-width: 0; border: 1px solid #ccd7df; border-radius: .65rem }
+.workspace label { display: inline-flex; align-items: center; min-block-size: 48px; cursor: pointer; vertical-align: middle }
+.workspace input { vertical-align: middle; min-height: auto; inline-size: 1.1rem; block-size: 1.1rem; margin: 0 .5rem 0 0; accent-color: #05657b }
+.workspace input:disabled + label { cursor: not-allowed; opacity: .6 }
+.workspace .folder-row { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; overflow-wrap: anywhere }
+.workspace strong { color: #9f3333 }
 .panel > select { display: block; max-width: 100%; margin-block: .5rem }
 .panel [role=status] { color: #05657b }
 .panel h2 { font-size: 1.1rem }

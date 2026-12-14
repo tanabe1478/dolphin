@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { z } from 'zod';
 import { Action, connectorStore } from './connectors.ts';
+import { realpath } from 'node:fs/promises';
+import { WorkspaceChange } from '../src/workspace.ts';
 import { McpChange } from '../src/mcp.ts';
 import { openDolphin } from '../src/dolphin.ts';
 
@@ -142,6 +144,30 @@ async function start() {
       const record = (await interact(core => core.list())).find(b => b.id === target);
       if (!record) throw new Error('Bot が見つかりません。');
       return services.change(win, target, record.displayName, action.data);
+    },
+    chooseWorkspace: async () => {
+      const result = await dialog.showOpenDialog(win, { title: '作業フォルダを選択', properties: ['openDirectory'] });
+      return result.canceled || !result.filePaths.length ? null : realpath(result.filePaths[0]);
+    },
+    workspaceSettings: (bot: unknown) => interact(core => core.workspaceSettings(id.parse(bot))),
+    changeWorkspace: async (bot: unknown, input: unknown) => {
+      const target = id.parse(bot);
+      const change = WorkspaceChange.parse(input);
+      const p = change.policy;
+      const record = (await interact(core => core.list())).find(b => b.id === target);
+      if (!record) throw new Error('Bot が見つかりません。');
+      if (p) {
+        const scope = { 'read-only': 'フォルダ内の読み取り', workspace: 'フォルダ内の読み書き',
+          custom: `個別許可: ${p.tools?.join(', ')}`, 'full-access': 'フルアクセス：フォルダ外の読み書き・削除・コマンド実行も可能です。' }[p.mode];
+        const result = await dialog.showMessageBox(win, {
+          type: 'warning', title: 'Dolphin · 作業権限', defaultId: 0, cancelId: 0,
+          buttons: ['キャンセル', '許可して保存'], message: `${record.displayName} に作業権限を許可しますか？`,
+          detail: `${scope}\n作業フォルダ: ${p.root}\n自動実行・ジョブ: ${p.background === 'off' ? '許可しない' : '許可した読み取りのみ'}\n\n操作ごとの確認はありません。出力は会話に残り、モデルに送信されます。保留中の作業にも適用されます。`,
+        });
+        if (result.response !== 1) return false;
+      }
+      await useCore(core => core.changeWorkspace(target, change));
+      return true;
     },
     mcpSettings: (bot: unknown) => useCore(core => core.mcpSettings(id.parse(bot))),
     changeMcp: async (bot: unknown, input: unknown) => {

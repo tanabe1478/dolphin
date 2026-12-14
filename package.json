@@ -1,7 +1,7 @@
 {
   "name": "dolphin",
   "private": true,
-  "version": "0.1.0-alpha.16",
+  "version": "0.1.0-alpha.17",
   "description": "Local personal assistant powered by Pi Durable",
   "author": "Dolphin contributors",
   "main": "dist/desktop/entry.cjs",

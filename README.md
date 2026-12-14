@@ -22,6 +22,7 @@ npm start
 - [Bot の作成・モデル変更・グループチャット](docs/desktop.md)
 - [仕事の進捗・承認・一時停止と再開](docs/jobs.md)
 - [Google Workspace・Linear・MCP の接続](docs/connections.md)
+- [Bot ごとのローカルファイル操作・シェル権限](docs/workspace.md)
 - [定期実行・変更監視・Webhook](docs/automations.md)
 - [CLI・Pi の認証・データ保存先](docs/cli.md)
 - [Windows インストーラーの作成・テスト](docs/development.md)

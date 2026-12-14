@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
 
+import { Workspace } from './Workspace.tsx';
+
 const api = window.dolphin;
 type Settings = Awaited<ReturnType<Bridge['settings']>>;
 type Servers = Awaited<ReturnType<Bridge['mcpSettings']>>;
@@ -107,6 +109,7 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
       {avatar && <button type="button" disabled={pending} onClick={() => void changeAvatar(true)}>初期状態に戻す</button>}
       <small>PNG・JPEG、8 MB 以下。中央を正方形に切り抜いてこの端末に保存します。</small>
     </div>
+    <Workspace key={bot} bot={bot}/>
     {draft && (['displayName', 'model', 'soul', 'memory'] as const).map(field => {
       const props = { name: field, id: field, value: draft[field], disabled: pending,
         onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {

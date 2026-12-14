@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, appendFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { loadWorkspace, saveWorkspace } from './workspace.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Models } from '@earendil-works/pi-ai/models';
@@ -74,6 +75,8 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       sections: [section('identity', ({ agent }) => agent.cwd ? identity(agent.cwd) : undefined)],
     }));
     registry.install(Events);
+    const workspace = await loadWorkspace(base);
+    registry.install(workspace.extension);
     const jobs = jobTools(bot => automation.list(bot));
     registry.install(defineExtension({ name: 'dolphin.jobs', tools: [jobs.status, jobs.update], sections: [jobs.instructions] }));
     const mcp = await loadMcp(base, connectors, jobs.beforeCall);
@@ -91,7 +94,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         timer = setTimeout(() => harness.resume(), Math.min(2_147_483_647, Math.max(1, at - Date.now())));
       }
     }
-    const harness: Harness = await Harness.open(storage, { models, registry, onWake: host ? wake => {
+    const harness: Harness = await Harness.open(storage, { models, registry, env: target => workspace.env(target.conversationId), onWake: host ? wake => {
       host.onWake(); arm(wake.at);
     } : undefined }, ctx);
     const close = async () => {
@@ -114,7 +117,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       manager.bind(conversation, id, root.id);
       proposals.bind(conversation, id, root.id);
       jobs.bind(id, conversation, root.id);
-      const tools = [...mcp.bind(id, conversation), manager.tool, proposals.tool, jobs.status];
+      const tools = [...mcp.bind(id, conversation), ...workspace.bind(id, conversation), manager.tool, proposals.tool, jobs.status];
       const current = (await home.agent(ctx)).tools;
       if (current.length !== tools.length || current.some((tool, i) => tool.name !== tools[i].name)) await home.configure({ tools }, ctx);
     }
@@ -142,7 +145,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
     const rooms = groupChats(root, harness, get, id => readFile(join(folder(base, id), 'SOUL.md'), 'utf8'), answerText);
     const work = inbox(root, harness, async id => ({ ...await get(id), dir: folder(base, id) }), (bot, conversation) => {
       jobs.bind(bot, conversation, root.id, true);
-      return [...mcp.bind(bot, conversation), jobs.status, jobs.update];
+      return [...mcp.bind(bot, conversation), ...workspace.bind(bot, conversation, true), jobs.status, jobs.update];
     }, answerText);
     return {
       groups: rooms.groups, createGroup: rooms.createGroup, postGroup: rooms.postGroup, groupHistory: rooms.groupHistory,
@@ -218,6 +221,10 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           checkVersion(await readFile(path, 'utf8'), previous);
           await replaceFile(path, value);
         }
+      },
+      async workspaceSettings(id: string) { return workspace.settings((await get(id)).id); },
+      async changeWorkspace(id: string, change: Parameters<typeof saveWorkspace>[2]) {
+        await saveWorkspace(base, (await get(id)).id, change);
       },
       async mcpSettings(id: string) { return mcpSettings(base, (await get(id)).id); },
       async changeMcp(id: string, change: Parameters<typeof changeMcp>[2]) {

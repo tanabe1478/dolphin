@@ -156,6 +156,24 @@ try {
     await page.getByText('アイコンを保存しました。').waitFor();
     await page.locator('nav img.avatar').evaluate(img => img.decode());
     assert.equal(await page.locator('header img.avatar').evaluate(img => img.naturalWidth), 96);
+    const project = join(dir, 'project');
+    await mkdir(project);
+    await desktop.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+    }, project);
+    const workspace = page.getByRole('form', { name: '作業フォルダと権限' });
+    await workspace.getByLabel('フルアクセス').check();
+    await workspace.getByText(/フォルダ外のファイル操作/).waitFor();
+    await workspace.getByRole('button', { name: '作業フォルダを選択' }).click();
+    await workspace.getByRole('button', { name: '作業権限を保存' }).click();
+    await workspace.getByText('保存をキャンセルしました。').waitFor();
+    await workspace.getByText('保存済み：無効').waitFor();
+    await desktop.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });
+    await workspace.getByLabel('ツールを個別に選ぶ').check();
+    await workspace.getByLabel('読み取り (read)').check();
+    await workspace.getByRole('button', { name: '作業権限を保存' }).click();
+    await workspace.getByText('作業権限を保存しました。次の実行から反映されます。').waitFor();
     await page.getByRole('textbox', { name: '表示名' }).fill('あおい さん');
     await page.getByRole('button', { name: '表示名 を保存' }).click();
     await page.getByRole('heading', { name: 'あおい さん' }).waitFor();
@@ -166,6 +184,11 @@ try {
     assert.equal(await page.getByLabel('メッセージ').inputValue(), 'こんにちは');
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
     await page.getByRole('button', { name: '設定', exact: true }).click();
+    await workspace.getByText('保存済み：ツールを個別に選ぶ').waitFor();
+    assert.equal(await workspace.getByLabel('読み取り (read)').isChecked(), true);
+    await workspace.getByLabel('無効').check();
+    await workspace.getByRole('button', { name: '作業権限を保存' }).click();
+    await workspace.getByText('保存済み：無効').waitFor();
     await page.getByRole('button', { name: '初期状態に戻す' }).click();
     await page.getByText('アイコンを初期状態に戻しました。').waitFor();
     await page.locator('nav img.avatar').waitFor({ state: 'detached' });
