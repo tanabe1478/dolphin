@@ -8,7 +8,7 @@ import { ModelPicker } from './Settings.tsx';
 import { Rules } from './Connections.tsx';
 import { activeWork, byPriority, headline } from './work.ts';
 import { Approval, ApprovalPicker } from './Approval.tsx';
-import { MarkdownText } from './Markdown.tsx';
+import { MarkdownText, type LiveFrames } from './Markdown.tsx';
 
 const api = window.dolphin;
 type Bot = Awaited<ReturnType<Bridge['list']>>[number];
@@ -80,6 +80,17 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
   const [target, setTarget] = useState('');
   const log = useRef<HTMLOListElement>(null);
   const follow = useRef(true);
+  // The live reply and its saved timeline row have different React parents.
+  // Only hand frames to a newly arrived assistant row extending this very reply.
+  const [handoff, setHandoff] = useState<{ prefix: string; existing: Set<string>; frames: LiveFrames } | null>(null);
+  const partial = progress?.text || feed?.partial || '';
+  useEffect(() => {
+    if (!visible) { setHandoff(null); return; }
+    if (!partial) return;
+    setHandoff(old => old && partial.startsWith(old.prefix)
+      ? old.prefix === partial ? old : { ...old, prefix: partial }
+      : { prefix: partial, existing: new Set(feed?.rows.map(r => r.id)), frames: new Map() });
+  }, [visible, partial, feed]);
   const [focusWork, setFocusWork] = useState('');
   useEffect(() => {
     if (visible && activity && focusWork) {
@@ -159,6 +170,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
       if (candidates.length && action === 'resume') { setChoice(candidates.map(i => i.id)); edit(''); return; }
       setNotice('対象の仕事を特定できません。チャットの履歴で状態を確認してください。'); return;
     }
+    if (!busy) setHandoff(null);
     edit(''); setPending(n => n + 1);
     if (busy) setNotice(delivery === 'steer' ? '現在の応答に追加指示を送信中です。' : '次の応答として順番待ちです。');
     try { await api.chat(bot.id, text, setProgress, delivery, thread?.key); }
@@ -169,6 +181,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
     }
     finally { setPending(n => n - 1); setProgress(undefined); setNotice(''); refresh(); }
   }
+  const saved = handoff && feed?.rows.find(r => r.role === 'assistant' && !handoff.existing.has(r.id) && r.text.startsWith(handoff.prefix));
   const waiting = progress?.retryAt ?? feed?.retryAt;
   const liveCall = feed?.rows.at(-1)?.calls?.find(c => c.state === 'running');
   return <div className="desk"><div className="thread">
@@ -192,12 +205,12 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={m.id} bot={m.role === 'user' ? undefined : bot} at={m.at}>
-          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText>{m.text}</MarkdownText>}
+          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText frames={saved === m ? handoff?.frames : undefined}>{m.text}</MarkdownText>}
           {m.job && m.batch && <BatchTrace bot={bot.id} job={m.job} batch={m.batch}/>}
         </Message>;
       })}
       {busy && <Message bot={bot}>
-        {(progress?.text || feed?.partial) && <MarkdownText>{progress?.text || feed?.partial || ''}</MarkdownText>}
+        {partial && !saved && <MarkdownText streaming frames={handoff?.frames}>{partial}</MarkdownText>}
         <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small></Message>}
       {feed?.pending?.map(i => <Message key={i.id}><small>{i.mode === 'steer' ? '追加指示 · 反映待ち' : '次の応答待ち'}</small><p>{i.text}</p></Message>)}
       {!!choice.length && <li>どの仕事を再開しますか？（再承認は不要です）

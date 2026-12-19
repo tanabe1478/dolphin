@@ -296,6 +296,8 @@ form > label { color: var(--text-soft); font-weight: 650 }
 .markdown :is(th, td):last-child { border-inline-end: 0 }
 .markdown tr:last-child td { border-block-end: 0 }
 .markdown th { color: var(--yellow); background: #ffffff08; font-weight: 700 }
+.markdown .liui { --liui-accent: var(--green); --liui-border: var(--border-strong); --liui-bg: var(--surface-soft); color-scheme: dark }
+.markdown .liui-title { color: var(--cyan) }
 .user, .user .message-meta { justify-content: flex-end }
 .user .bubble {
   color: var(--text);

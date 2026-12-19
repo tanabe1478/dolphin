@@ -270,16 +270,19 @@ try {
         if (bot !== id || key !== 'old' || action !== 'resume') throw new Error('unexpected resume');
         paused.status = 'completed';
       });
-      ipcMain.handle('chat', async (_, target, message) => {
+      ipcMain.handle('chat', async (event, target, message, request) => {
         if (target === id && message === '時間のかかる作業') return delayed;
         if (target !== 'second') throw new Error('unexpected proposal');
+        const text = '続きの返答\n\n```dolphin-ui\nfunction App(){const [n,set]=useState(1);return <box><text>合計 {n*500} 円</text><button onClick={()=>set(n+1)}>追加する</button>';
+        event.sender.send('progress', request, { text, tools: [] });
+        await new Promise(resolve => ipcMain.once('smoke-finish-answer', resolve));
         answered = true; return '別のBotの応答';
       });
       ipcMain.handle('stopChat', () => release('停止'));
       ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
         { id: '1', role: 'tools', calls: [{ id: 'tool', state: 'ok', name: 'lookup', input: 'query: •••', ms: 150, result: '3 件' }] },
         { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
-      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: '続きの返答' }] : [] }));
+      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: '続きの返答\n\n```dolphin-ui\nfunction App(){const [n,set]=useState(1);return <box><text>合計 {n*500} 円</text><button onClick={()=>set(n+1)}>追加する</button></box>}\n```' }] : [] }));
     }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByRole('button', { name: /あおい さん/ }).click();
@@ -308,11 +311,22 @@ try {
     await page.getByRole('button', { name: 'もう一人' }).click();
     await page.getByLabel('メッセージ').fill('すぐ終わる作業');
     await page.getByRole('button', { name: '送信 ↑' }).click();
+    // The user can change a value before either closing tag or fence arrives.
+    await page.getByText('合計 500 円').waitFor();
+    await page.getByRole('button', { name: '追加する' }).click();
+    await page.getByText('合計 1000 円').waitFor();
+    await desktop.evaluate(({ ipcMain }) => ipcMain.emit('smoke-finish-answer'));
     await page.getByText('別のBotの応答').waitFor();
     await page.getByRole('heading', { name: '調査結果' }).waitFor();
     assert.equal(await page.locator('.assistant table').count(), 1);
     assert.equal(await page.locator('.assistant code').getByText('backend_unavailable').count(), 1);
     await page.getByRole('button', { name: '送信 ↑' }).waitFor();
+    // The saved row is a separate mount; the user's choice must survive it.
+    await page.getByText('合計 1000 円').waitFor();
+    await page.getByRole('button', { name: '停止してリセット' }).click();
+    await page.getByText('合計 1000 円').waitFor({ state: 'detached' });
+    await page.locator('.liui').getByRole('button', { name: '再開' }).click();
+    await page.getByText('合計 500 円').waitFor();
     assert.equal(await page.locator('.assistant img.avatar').count(), 2);
     await page.locator('.assistant img.avatar').first().evaluate(img => img.decode());
     assert.equal(await page.locator('.user .bubble').count(), 1);

@@ -52,6 +52,7 @@
     "@earendil-works/pi-schema": "1.10.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "cron-parser": "5.4.0",
+    "libre-intelligent-ui": "https://github.com/tanabe1478/libre-intelligent-ui/releases/download/v0.1.0/libre-intelligent-ui-0.1.0.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
