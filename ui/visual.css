@@ -15,7 +15,7 @@
 .viz-chart > div:first-child > svg { display: block; width: 100%; margin: 6px auto; cursor: pointer }
 .viz-chart .viz-ring { max-width: 190px }
 .viz-legend { display: grid; max-height: 17rem; overflow: auto; gap: 4px; padding: 3px }
-.viz .viz-legend button { display: grid; grid-template-columns: 10px minmax(0,1fr) auto; text-align: left; gap: 10px; align-items: center }
+.viz .viz-legend button { display: grid; grid-template-columns: 2ch minmax(0,1fr) auto; text-align: left; gap: 10px; align-items: center }
 .viz .viz-legend b { max-width: 10rem; font-size: .84rem }
 .viz :is(.viz-flow,.viz-timeline) details { background: var(--surface-raised); border-radius: var(--radius-sm); padding: 10px 14px; position: relative }
 .viz details summary { cursor: pointer; color: var(--cyan); font-weight: 600 }
@@ -28,3 +28,27 @@
 .viz .table-scroll { max-height: 24rem }
 .viz th { position: sticky; top: 0; background: var(--surface) }
 .viz th button { color: var(--yellow) }
+.viz .viz-heat :is(th,td) { min-width: 4.2rem; padding: 3px; text-align: center }
+.viz .viz-heat th[scope=row] { position: sticky; left: 0; top: auto; z-index: 1 }
+.viz .viz-heat thead th { z-index: 2 }
+.viz .viz-heat button { width: 100%; color: white }
+.viz .viz-heat button[aria-pressed=true] { outline: 2px solid var(--yellow) }
+.viz .viz-heat [data-level="0"] { background: #22253e }
+.viz .viz-heat [data-level="1"] { background: #304269 }
+.viz .viz-heat [data-level="2"] { background: #176679 }
+.viz .viz-heat [data-level="3"] { background: #45bdc2; color: #111 }
+.viz .viz-heat [data-level="4"] { background: #a2f1df; color: #111 }
+.viz .viz-task { display: grid; width: 100%; grid-template-columns: 30% minmax(0,1fr); align-items: center; text-align: left; margin-top: 4px; gap: 6px }
+.viz-period { margin: 12px 6px 0 31%; display: flex; justify-content: space-between; flex-wrap: wrap }
+.viz-focus { background: var(--canvas-deep); border-inline-start: 3px solid var(--cyan); padding: 10px 14px; font-size: .9rem }
+.viz-focus > div { color: var(--text-soft); font-size: .82rem }
+.viz-network, .viz-tree { display: flex; overflow: auto; max-height: 28rem; padding: 6px; align-items: flex-start }
+.viz-network > svg { flex: none }
+.viz-network > div { display: grid; grid-auto-rows: 52px; min-width: 10rem; align-items: center; flex: 1; padding-top: 4px }
+.viz .viz-network button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; height: 40px; min-width: 0 }
+.viz-branch { display: flex; align-items: center; gap: 16px; margin-block: 6px; position: relative }
+.viz-branch > div { border-left: 1px solid var(--border-strong); padding-left: 16px }
+.viz .viz-branch button { position: relative; min-width: 9rem; max-width: 14rem }
+.viz-branch .viz-branch::before, .viz-branch:has(> div) > button::after { content: ''; width: 16px; position: absolute; top: 50%; border-top: 1px solid var(--border-strong) }
+.viz-branch .viz-branch::before { left: -16px }
+.viz-branch:has(> div) > button::after { right: -17px }

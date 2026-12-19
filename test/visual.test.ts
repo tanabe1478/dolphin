@@ -20,3 +20,24 @@ test('incomplete or untrusted input falls back to text', () => {
     expect(readVisual(source)).toBeUndefined();
   }
 });
+
+const tree = { title, type: 'mindmap', nodes: [['A','root'],['B','child'],['C','leaf']], edges: [['B','C','次'],['A','B','先']] };
+test('diagrams enforce referential integrity and rooted trees but allow architecture cycles', () => {
+  const cycle = [['C','B','戻る'],['B','C','進む']];
+  expect(readVisual(block([tree, { ...tree, type: 'architecture', edges: cycle }, { ...tree, type: 'flowchart' }]))?.views).toHaveLength(3);
+  for (const edges of [cycle, [['A','B','同じ'],['A','B','重複']], [['A','X','不明'],['A','C','既知']], [['A','A','自己']]]) {
+    expect(readVisual(block([{ ...tree, edges }]))).toBeUndefined();
+  }
+  expect(readVisual(block([{ ...tree, nodes: [['A','a'],['A','b']] }]))).toBeUndefined();
+});
+
+test('advanced chart bounds, calendar dates and matrix dimensions', () => {
+  const radar = { type: 'radar', title, max: 5, items: [['a',0],['b',2],['c',5]] };
+  const heat = { type: 'heatmap', title, columns: ['A','B'], labels: ['row'], values: [[-1,1]] };
+  const gantt = { type: 'gantt', title, items: [['test','2024-02-29','2024-02-29']] };
+  const scatter = { type: 'scatter', title, x: 'x', y: 'y', items: [['a',0,0]] };
+  expect(readVisual(block([radar,heat,gantt,scatter]))?.views).toHaveLength(4);
+  for (const invalid of [{ ...radar, max: 4 }, { ...heat, values: [[1]] }, { ...heat, labels: [] },
+    { ...gantt, items: [['a','2024-02-29','2024-02-27']] }, { ...gantt, items: [['a','2025-02-29','2025-03-01']] },
+    { ...scatter, items: [['a',1]] }]) expect(readVisual(block([invalid]))).toBeUndefined();
+});

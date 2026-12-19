@@ -1,3 +1,4 @@
+import { Plot, Diagram, Heatmap, Gantt } from './AdvancedVisual.tsx';
 import React, { useState } from 'react';
 import type { Visual, View } from '../src/visual.ts';
 import './visual.css';
@@ -63,6 +64,10 @@ function Chart({ view }: { view: Extract<View, { type: 'line' | 'donut' }> }) {
 }
 
 function Panel({ view }: { view: View }) {
+  if ("nodes" in view) return <Diagram view={view}/>;
+  if (view.type === "heatmap") return <Heatmap view={view}/>;
+  if (view.type === "gantt") return <Gantt view={view}/>;
+  if (view.type === "scatter" || view.type === "radar") return <Plot view={view}/>;
   if (view.type === 'table') return <DataTable view={view}/>;
   if (view.type === 'line' || view.type === 'donut') return <Chart view={view}/>;
   return <div className={'viz-' + view.type}>{view.items.map(([label, detail], i) => <details key={i} open={i === 0}>

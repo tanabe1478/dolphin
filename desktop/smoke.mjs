@@ -302,7 +302,15 @@ try {
         paused.status = 'completed';
       });
       const partial = [
-        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '可視化サンプル', views: [
+        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '高度な可視化', views: [
+          { type: 'radar', title: '性能', max: 10, items: [['速度', 3], ['品質', 8], ['費用', 6]] },
+          { type: 'scatter', title: '分布', x: '時間', y: '金額', items: [['サンプルA', -2, 7], ['サンプルB', 0, 7]] },
+          { type: 'heatmap', title: '密度', labels: ['北'], columns: ['朝','夜'], values: [[2,9]] },
+          { type: 'gantt', title: '計画', items: [['実装', '2026-04-01','2026-04-03'],['検証','2026-04-04','2026-04-04']] },
+        ] }), '```', '', '```dolphin-viz', JSON.stringify({ title: '図解サンプル', views: [
+          ...['flowchart','architecture','mindmap'].map((type,i) => ({ type, title: ['分岐','構成図','思考地図'][i],
+            nodes: [['受付','起点'],['記録','ログを保管'],['分析','集計を作成']], edges: [['受付','記録','保存'],['受付','分析','集計']] })),
+        ] }), '```', '', '```dolphin-viz', JSON.stringify({ title: '可視化サンプル', views: [
           { type: 'line', title: '推移', unit: '件', items: [['月曜', 2], ['火曜', 5]] },
           { type: 'donut', title: '構成比', items: [['未処理', 1], ['処理済', 3]] },
           { type: 'flow', title: '工程', items: [['入力', 'データ'], ['確認', '照合する']] },
@@ -373,6 +381,24 @@ try {
     await page.locator('.liui').getByText('参加費', { exact: true }).waitFor();
     await page.getByText('合計 500 円').waitFor();
     await page.getByRole('progressbar', { name: '進捗' }).waitFor();
+    const advanced = page.getByRole('region', { name: '高度な可視化' });
+    await advanced.getByRole('button', { name: /品質/ }).click();
+    await advanced.locator('[aria-live]').filter({ hasText: '品質 · 8 / 10' }).waitFor();
+    await advanced.getByRole('button', { name: '分布' }).click();
+    await advanced.getByRole('button', { name: /サンプルB/ }).click();
+    await advanced.locator('[aria-live]').filter({ hasText: 'サンプルB · 0, 7' }).waitFor();
+    await advanced.getByRole('button', { name: '密度' }).click();
+    await advanced.getByRole('button', { name: '北 夜 9' }).click();
+    await advanced.getByText('北 · 夜：9').waitFor();
+    await advanced.getByRole('button', { name: '計画' }).click();
+    await advanced.getByRole('button', { name: '検証' }).click();
+    await advanced.getByText(/検証 · .*1日間/).waitFor();
+    const diagrams = page.getByRole('region', { name: '図解サンプル' });
+    for (const name of ['分岐','構成図','思考地図']) {
+      await diagrams.getByRole('button', { name, exact: true }).click();
+      await diagrams.getByRole('button', { name: /記録/ }).click();
+      await diagrams.locator('.viz-focus:visible').filter({ hasText: 'ログを保管' }).waitFor();
+    }
     const viz = page.getByRole('region', { name: '可視化サンプル' });
     await viz.getByRole('button', { name: /月曜/ }).click();
     await viz.locator('.viz-value:visible').filter({ hasText: '2 件' }).waitFor();
