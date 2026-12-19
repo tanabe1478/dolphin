@@ -48,6 +48,38 @@ test('workspace tools operate in the selected folder, deny escapes and withhold 
   } finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('an existing chat sees every configured full-access folder after saving and reopening', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dolphin-full-'));
+  const base = join(dir, 'home'), roots = ['docs', 'aria', 'dolphin'].map(name => join(dir, name));
+  await Promise.all([base, ...roots].map(path => mkdir(path)));
+  const models = createModels(), faux = fauxProvider();
+  models.setProvider(faux.provider);
+  const prompts: string[] = [];
+  faux.setResponses([0, 1].map(() => request => {
+    prompts.push(request.messages.filter(m => m.role === 'system').flatMap(m => Object.values(m.sections ?? {})).join('\n'));
+    return fauxAssistantMessage('ok');
+  }));
+  const save = async (folders: string[]) => {
+    const { version } = (await loadWorkspace(base)).settings('dev');
+    await saveWorkspace(base, 'dev', { version, policy: { roots: folders, mode: 'full-access', background: 'off' } });
+  };
+  try {
+    await save(roots.slice(0, 1));
+    const first = await openDolphin(base, models);
+    try {
+      await first.create('dev', `${faux.getModel().provider}/${faux.getModel().id}`, 'helper');
+      await first.chat('dev', 'folders?', 'first');
+    } finally { await first.close(); }
+    await save(roots);
+    const reopened = await openDolphin(base, models);
+    try { await reopened.chat('dev', 'folders now?', 'second'); }
+    finally { await reopened.close(); }
+    expect(prompts[0]).toContain(JSON.stringify(roots.slice(0, 1)));
+    expect(prompts[1]).toContain(JSON.stringify(roots));
+    expect(prompts[1]).toContain('Full access');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('settings reject stale writes and a disconnected folder can still be revoked', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dolphin-config-'));
   try {
