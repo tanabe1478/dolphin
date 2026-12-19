@@ -9,7 +9,33 @@ export type Line = { id: string; at?: number; role: 'user' | 'assistant' | 'even
 const object = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
 const symbol = (x: unknown) => typeof x === 'string' && /^[\w.:-]{1,100}$/.test(x) ? x : undefined;
 
-// Do not forward tool bodies, reasoning, credentials, or arbitrary error strings to the renderer.
+// Keep raw tool data out of the polling timeline. Only disclose one explicitly selected call.
+export async function operationDetail(harness: Harness, id: ConversationId, operation: string) {
+  const conversation = await harness.conversation(id, ctx);
+  if (!conversation) throw new Error('会話が見つかりません。');
+  const page = await conversation.entries({ order: 'descending' }, 200, undefined, ctx);
+  let selected: { callId: string; input: string } | undefined;
+  for (const entry of [...page.items].reverse()) {
+    for (const message of entry.model ?? []) {
+      if (message.role === 'assistant') {
+        for (const part of message.content) {
+          if (part.type !== 'toolCall' || `${entry.id}:${part.id}` !== operation) continue;
+          const args = object(part.arguments);
+          const input = part.name === 'bash' && typeof args.command === 'string' && Object.keys(args).length === 1
+            ? args.command : JSON.stringify(args, null, 2);
+          selected = { callId: part.id, input };
+        }
+      } else if (selected && message.role === 'toolResult' && message.toolCallId === selected.callId) {
+        const output = message.content.map(c => c.type === 'text' ? c.text : '（テキスト以外の出力）').join('\n');
+        return { input: selected.input, output };
+      }
+    }
+  }
+  if (!selected) throw new Error('操作が直近の履歴に見つかりません。');
+  return { input: selected.input, output: undefined };
+}
+
+// Summaries never include command bodies, credentials, or arbitrary error strings.
 function inputSummary(args: Record<string, unknown>) {
   return Object.entries(args).slice(0, 24).map(([key, value]) => {
     if (!symbol(key)) return '…';
@@ -29,7 +55,7 @@ function outputSummary(text: string) {
     if (Array.isArray(data)) parts.push(`${data.length} 件`);
     if (parts.length) return parts.join(' · ');
   } catch { /* A plain text result is private too. */ }
-  return `応答 ${text.length.toLocaleString('ja-JP')} 文字（本文は非表示）`;
+  return `応答 ${text.length.toLocaleString('ja-JP')} 文字`;
 }
 
 export async function timeline(harness: Harness, id: ConversationId, toolsOnly = false) {
@@ -54,7 +80,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
           call.state = message.isError ? 'error' : 'ok';
           call.ms = message.durationMs;
           const text = message.content.map(c => c.type === 'text' ? c.text : '').join('');
-          call.result = message.isError ? 'エラー（機密情報保護のため詳細は非表示）' : outputSummary(text);
+          call.result = message.isError ? 'エラー' : outputSummary(text);
           if (!toolsOnly && message.toolName === 'propose' && !message.isError && /^(承認済み|却下済み)/.test(text)) {
             const label = call.input.includes('kind: worker') ? '仕事' : '記憶候補';
             rows.push({ id: `${key}:decision`, role: 'event', text: `${label}を${text.startsWith('承認') ? '承認しました' : '却下しました'}` });

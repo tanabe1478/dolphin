@@ -37,6 +37,12 @@ test('workspace tools operate in the selected folder, deny escapes and withhold 
     expect(results[2]).toContain('a.txt:1: hello');
     expect(results.slice(3, 5).every(r => r.includes('Outside workspace'))).toBe(true);
     expect(results[5]).toContain('Successfully wrote');
+    const history = await app.timeline('dev');
+    const failed = history.rows.flatMap(row => row.calls ?? []).find(c => c.state === 'error')!;
+    expect(JSON.stringify(history)).not.toContain('../home/leak');
+    const detail = await app.operationDetail('dev', failed.id, {});
+    expect(JSON.parse(detail.input).path).toBe('../home/leak');
+    expect(detail.output).toContain('Outside workspace');
     expect(await readFile(join(second, 'note.txt'), 'utf8')).toBe('second root');
     await expect(readFile(join(base, 'leak'))).rejects.toMatchObject({ code: 'ENOENT' });
     await app.schedule('dev', Date.now(), 'change');

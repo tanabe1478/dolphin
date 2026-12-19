@@ -260,6 +260,11 @@ try {
       const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断した仕事' };
       const model = { provider: 'openai-codex', modelId: 'gpt-5.6-sol' };
       const bots = [{ ...model, id, displayName: 'あおい さん' }, { ...model, id: 'second', displayName: 'もう一人', avatar }];
+      ipcMain.removeHandler('operationDetail');
+      ipcMain.handle('operationDetail', (_, bot, operation, source) => {
+        if (bot !== id || operation !== 'tool' || source.thread || source.job) throw new Error('wrong operation');
+        return { input: 'example command', output: 'one\ntwo\nthree' };
+      });
       ipcMain.removeHandler('approvalMode');
       ipcMain.handle('approvalMode', () => 'ask');
       let release;
@@ -297,6 +302,11 @@ try {
     await page.locator('.operations > summary').click();
     await page.locator('.operation > summary').click();
     await page.getByText('結果：3 件').waitFor();
+    await page.getByRole('button', { name: '詳細を表示' }).click();
+    await page.getByText('example command').waitFor();
+    assert.equal(await page.locator('.operation pre').last().textContent(), 'one\ntwo\nthree');
+    await page.locator('.operation > summary').click();
+    await page.getByText('example command').waitFor({ state: 'detached' });
     await desktop.evaluate(({ ipcMain }, bot) => {
       ipcMain.removeHandler('handoff');
       ipcMain.handle('handoff', (_, source, job, recipient, batch) => {

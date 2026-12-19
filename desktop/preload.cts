@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
   chooseDraftAvatar(): Promise<{ token: string; preview: string } | undefined>;
@@ -32,6 +32,7 @@ const bridge: Bridge = {
   postGroup: (room, message, mentions, request) => ipcRenderer.invoke('postGroup', room, message, mentions, request),
   createThread: (id, title) => ipcRenderer.invoke('createThread', id, title),
   timeline: (id, thread) => ipcRenderer.invoke('timeline', id, thread),
+  operationDetail: (bot, operation, source) => ipcRenderer.invoke('operationDetail', bot, operation, source),
   jobTrace: (bot, id, batch) => ipcRenderer.invoke('jobTrace', bot, id, batch),
   guideJob: (bot, id, message) => ipcRenderer.invoke('guideJob', bot, id, message),
   stopChat: (bot, thread) => ipcRenderer.invoke('stopChat', bot, thread),

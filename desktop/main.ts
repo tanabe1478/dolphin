@@ -119,6 +119,11 @@ async function start() {
     },
     createThread: (bot: unknown, title: unknown) => interact(core => core.createThread(id.parse(bot), text.max(80).parse(title))),
     timeline: (bot: unknown, thread: unknown) => interact(core => core.timeline(id.parse(bot), z.uuid().optional().parse(thread))),
+    operationDetail: (bot: unknown, operation: unknown, source: unknown) => interact(core => core.operationDetail(
+      id.parse(bot), z.string().min(1).max(1024).parse(operation), z.union([
+        z.strictObject({ thread: z.uuid().optional() }),
+        z.strictObject({ job: z.uuid(), batch: z.int().positive().optional() }),
+      ]).parse(source))),
     jobTrace: (bot: unknown, key: unknown, batch: unknown) => interact(core => core.jobTrace(id.parse(bot), z.uuid().parse(key), z.int().positive().optional().parse(batch))),
     guideJob: (bot: unknown, key: unknown, message: unknown) => interact(core => core.guideJob(id.parse(bot), z.uuid().parse(key), text.parse(message))),
     stopChat: (bot: unknown, thread: unknown) => interact(core => core.stopChat(id.parse(bot), z.uuid().optional().parse(thread))),

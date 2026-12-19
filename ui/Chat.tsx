@@ -33,31 +33,58 @@ export function Message({ bot, at, children }: { bot?: Bot; at?: number; childre
 }
 
 const marks = { ok: '✓ 成功', running: '● 実行中', error: '× エラー', unknown: '結果未確認' };
-function OperationRow({ call }: { call: Operation }) {
+type OperationSource = { bot: string; source: Parameters<Bridge['operationDetail']>[2] };
+function OperationBody({ bot, source, call }: OperationSource & { call: Operation }) {
+  const [detail, setDetail] = useState<Awaited<ReturnType<Bridge['operationDetail']>>>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  async function toggle() {
+    if (detail) { setDetail(undefined); return; }
+    setLoading(true); setError('');
+    try { setDetail(await api.operationDetail(bot, call.id, source)); }
+    catch (e) { setError(String(e)); }
+    finally { setLoading(false); }
+  }
+  return <>
+    {!detail && <><p>入力（要約）<br/>{call.input}</p>{call.result && <p>結果：{call.result}</p>}</>}
+    <button type="button" className="secondary" disabled={loading} aria-expanded={!!detail} onClick={toggle}>
+      {loading ? '読み込み中…' : detail ? '詳細を隠す' : '詳細を表示'}
+    </button>
+    {!detail && <small>入力・出力には機密情報が含まれる場合があります。</small>}
+    {error && <div role="alert">{error}</div>}
+    {detail && <>
+      <small>{call.name === 'bash' && !call.server ? 'コマンド・引数' : '入力'}</small><pre>{detail.input}</pre>
+      <small>{call.state === 'error' ? 'エラー出力' : '出力'}</small>
+      <pre>{detail.output === undefined ? '結果はまだ記録されていません。' : detail.output || '（出力なし）'}</pre>
+    </>}
+  </>;
+}
+function OperationRow({ call, bot, source, expanded }: OperationSource & { call: Operation; expanded: boolean }) {
   const [open, setOpen] = useState(call.state === 'error');
   useEffect(() => { if (call.state === 'error') setOpen(true); }, [call.state]);
   return <details className={`operation ${call.state}`} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{marks[call.state]}　{call.server && `${call.server} / `}{call.name}{call.ms !== undefined && ` · ${(call.ms / 1000).toFixed(2)} 秒`}</summary>
-    <p>入力（値は一部非表示）<br/>{call.input}</p>{call.result && <p>結果：{call.result}</p>}
+    {expanded && open && <OperationBody key={call.state} bot={bot} source={source} call={call}/>}
   </details>;
 }
-function Operations({ calls }: { calls: Operation[] }) {
+function Operations({ calls, bot, source }: OperationSource & { calls: Operation[] }) {
   const failed = calls.some(c => c.state === 'error');
   const current = calls.find(c => c.state === 'running');
   const [open, setOpen] = useState(failed || !!current);
   if (!calls.length) return null;
   return <details className="operations" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{calls.length} 件の操作 · {current ? `${current.name} 実行中` : failed ? 'エラーあり' : calls.at(-1)?.name}</summary>
-    {calls.map(call => <OperationRow key={call.id} call={call}/>)}
+    {calls.map(call => <OperationRow key={call.id} call={call} bot={bot} source={source} expanded={open}/>)}
   </details>;
 }
 function BatchTrace({ bot, job, batch }: { bot: string; job: string; batch: number }) {
   const [calls, setCalls] = useState<Operation[]>();
   const [error, setError] = useState('');
   return <details className="trace" onToggle={e => {
-    if (e.currentTarget.open && !calls) api.jobTrace(bot, job, batch).then(setCalls).catch(e => setError(String(e)));
+    if (!e.currentTarget.open) { setCalls(undefined); return; }
+    if (!calls) api.jobTrace(bot, job, batch).then(setCalls).catch(e => setError(String(e)));
   }}><summary>この仕事の操作履歴</summary>
-    {calls?.length ? <Operations calls={calls}/> : <small>{error || (calls ? 'ツール操作なし' : '読み込み中…')}</small>}
+    {calls?.length ? <Operations calls={calls} bot={bot} source={{ job, batch }}/> : <small>{error || (calls ? 'ツール操作なし' : '読み込み中…')}</small>}
   </details>;
 }
 
@@ -221,7 +248,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
           if (work && (latest.get(m.job) !== m.id || work === top)) return null;
           if (work) return <li className="job-summary" key={work.id}><JobCard item={work} avatar={<Avatar bot={bot}/>} open={() => showJobs(work.id)}/></li>;
         }
-        if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls}/></li>;
+        if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls} bot={bot.id} source={{ thread: thread?.key }}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={replyKeys.get(m.id) ?? (saved === m ? handoff?.key : m.id)} bot={m.role === 'user' ? undefined : bot} at={m.at}>
           {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText>{m.text}</MarkdownText>}
@@ -262,7 +289,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         const source = bot.threads?.find(t => t.home === i.origin);
         return <button key={i.id} type="button" onClick={() => openThread(source?.key)}>{source?.title ?? 'ホーム'}で承認を確認 · {i.text.slice(0, 32)}</button>;
       })}
-      {job?.status === 'running' && <Operations calls={trace}/>}
+      {job?.status === 'running' && <Operations key={job.id} calls={trace} bot={bot.id} source={{ job: job.id }}/>}
       {outgoing.map(i => <button type="button" key={i.id} onClick={() => showOwner(i.bot)}>依頼先：{bots.find(b => b.id === i.bot)?.displayName} · {i.text.slice(0, 30)}</button>)}
       <Jobs bot={bot.id} bots={bots} items={items} refresh={refresh} trace={(i, batch) => <BatchTrace bot={bot.id} job={i.id} batch={batch}/>}
         onGuide={id => { setTarget(id); setActivity(false); document.getElementById('message')?.focus(); }}/>

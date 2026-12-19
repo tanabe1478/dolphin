@@ -119,5 +119,11 @@ test('approval posts a chat receipt; only the owning Bot can see sanitized batch
     expect(calls).toMatchObject([{ name: 'job_update', state: 'ok' }]);
     expect(JSON.stringify(calls)).not.toContain('secret-value');
     await expect(app.jobTrace('beta', id, 1)).rejects.toThrow();
+    const source = { job: id, batch: 1 };
+    const detail = await app.operationDetail('alpha', calls[0].id, source);
+    expect(JSON.parse(detail.input).note).toBe('secret-value');
+    expect(detail.output).toBeDefined();
+    await expect(app.operationDetail('beta', calls[0].id, source)).rejects.toThrow();
+    await expect(app.operationDetail('alpha', calls[0].id, {})).rejects.toThrow();
   } finally { await close(); }
 });

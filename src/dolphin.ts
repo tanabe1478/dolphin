@@ -14,7 +14,7 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 
 import { groupChats } from './groups.ts';
 import { Inbox, jobTools } from './jobs.ts';
-import { timeline } from './activity.ts';
+import { operationDetail, timeline } from './activity.ts';
 import { inbox, inboxTool } from './inbox.ts';
 import { automations, automationTool, AutomationState } from './automations.ts';
 import { changeMcp, loadMcp, mcpSettings, type Connectors } from './mcp.ts';
@@ -155,6 +155,12 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       jobs.bind(bot, conversation, root.id, true);
       return [...mcp.bind(bot, conversation), ...workspace.bind(bot, conversation, true), jobs.status, jobs.update];
     }, answerText);
+    async function jobConversation(bot: string, id: string, batch?: number) {
+      const job = (await harness.snapshot(Inbox, root.id, ctx))?.items.find(i => i.bot === bot && i.id === id && i.kind === 'worker');
+      const conversation = batch === undefined ? job?.conversation : job?.log?.find(l => l.batch === batch)?.conversation;
+      if (!conversation) throw new Error('仕事の履歴が見つかりません。');
+      return conversation;
+    }
     return {
       groups: rooms.groups, createGroup: rooms.createGroup, postGroup: rooms.postGroup, groupHistory: rooms.groupHistory,
       async createThread(id: string, name: string) {
@@ -175,10 +181,12 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         return key;
       },
       async timeline(id: string, thread?: string) { return timeline(harness, chatHome(await get(id), thread)); },
+      async operationDetail(bot: string, operation: string, source: { thread?: string } | { job: string; batch?: number }) {
+        const conversation = 'job' in source ? await jobConversation(bot, source.job, source.batch) : chatHome(await get(bot), source.thread);
+        return operationDetail(harness, conversation, operation);
+      },
       async jobTrace(bot: string, id: string, batch?: number) {
-        const job = (await harness.snapshot(Inbox, root.id, ctx))?.items.find(i => i.bot === bot && i.id === id && i.kind === 'worker');
-        const conversation = batch === undefined ? job?.conversation : job?.log?.find(l => l.batch === batch)?.conversation;
-        if (!conversation) throw new Error('仕事の履歴が見つかりません。');
+        const conversation = await jobConversation(bot, id, batch);
         return (await timeline(harness, conversation, true)).rows.flatMap(r => r.calls ?? []);
       },
       guideJob: work.guide, handoff: work.handoff, consolidateJobs: work.consolidate,
