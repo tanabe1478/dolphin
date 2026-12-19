@@ -1,4 +1,4 @@
-import { instructions } from 'libre-intelligent-ui';
+import { documentInstructions, instructions } from 'libre-intelligent-ui';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, appendFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -53,7 +53,11 @@ function folder(base: string, id: string) {
   return join(base, 'bots', id);
 }
 
-const interactiveUI = instructions();
+const interactiveUI = [
+  'Choose one format per interactive example. Put its fence at the start of a line. Keep labels in the user’s language. No host actions or resources are granted.',
+  instructions(),
+  documentInstructions(),
+].join('\n\n');
 
 async function identity(dir: string) {
   const [soul, memory] = await Promise.all(['SOUL.md', 'MEMORY.md'].map(file => readFile(join(dir, file), 'utf8')));

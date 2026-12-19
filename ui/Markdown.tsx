@@ -17,8 +17,8 @@ const components: Components = {
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     if (start !== undefined && end !== undefined && node?.position?.start.column === 1) {
-      const revision = readFence(markdown.slice(start, end), streaming, ['libre-ui', 'dolphin-ui']);
-      if (revision) return <LibreUI key={start} {...revision} locale="ja"
+      const revision = readFence(markdown.slice(start, end), streaming, ['libre-md', 'libre-ui', 'dolphin-ui']);
+      if (revision) return <LibreUI key={`${start}:${revision.format ?? 'app'}`} {...revision} locale="ja"
         restore={frames?.get(start)} onSnapshot={streaming && frames ? frame => frames.set(start, frame) : undefined}/>;
     }
     return <pre>{children}</pre>;

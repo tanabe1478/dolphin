@@ -42,6 +42,7 @@ npm start
 ## 詳しい使い方
 
 - [Bot の作成・モデル変更・グループチャット](docs/desktop.md)
+- [回答内で操作できる計算機・チェックリスト（Libre Intelligent UI）](docs/desktop.md#回答内で動く-ui試験機能)
 - [仕事の進捗・承認・一時停止と再開](docs/jobs.md)
 - [Google Workspace・Linear・MCP の接続](docs/connections.md)
 - [Bot ごとのローカルファイル操作・シェル権限](docs/workspace.md)
