@@ -86,43 +86,62 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
     } catch (e) { setError(String(e)); }
     finally { setPending(false); }
   }
-  async function save(field: keyof Settings) {
-    if (!saved || !draft || pending) return;
+  const profile = (['displayName', 'model', 'soul'] as const).filter(key => draft?.[key] !== saved?.[key]);
+  async function save(fields: (keyof Settings)[]) {
+    if (!saved || !draft || pending || !fields.length) return;
     setPending(true); setError(''); setStatus('');
+    const applied: string[] = [];
     try {
-      const value = field === 'displayName' ? draft[field].trim().normalize('NFC') : draft[field];
-      await api.saveSetting(bot, field, saved[field], value);
-      setSaved({ ...saved, [field]: value });
-      setDraft({ ...draft, [field]: value });
-      setStatus(`${labels[field]} を保存しました。`);
-      if (field === 'model' || field === 'displayName') refresh();
+      for (const field of fields) {
+        const value = field === 'displayName' ? draft[field].trim().normalize('NFC') : draft[field];
+        await api.saveSetting(bot, field, saved[field], value);
+        // Each field has its own conflict check. Keep successful writes if a later field fails.
+        setSaved(previous => previous && { ...previous, [field]: value });
+        setDraft(previous => previous && { ...previous, [field]: value });
+        applied.push(labels[field]);
+        if (field === 'model' || field === 'displayName') refresh();
+      }
     } catch (e) { setError(String(e)); }
-    finally { setPending(false); }
+    finally {
+      if (applied.length) setStatus(`${applied.join('・')} を保存しました。`);
+      setPending(false);
+    }
   }
-  return <section className="panel">
+  function update(field: keyof Settings, value: string) {
+    setDraft(previous => previous && { ...previous, [field]: value });
+    setStatus('');
+  }
+  return <section className="panel columns">
+    <div className="settings-card profile">
     <h2>Bot 設定</h2>
-    <p>保存した項目は次の実行から反映されます。会話履歴は残ります。人格と長期記憶はモデルに送信されるため、秘密情報を入力しないでください。</p>
-    <div role="alert">{error}</div><div role="status">{status}</div>
     <div className="avatar-picker">
-      {avatar && <img className="avatar" src={avatar} alt="現在のアイコン"/>}
+      {avatar ? <img className="avatar" src={avatar} alt="現在のアイコン"/> : <span className="avatar" aria-hidden="true">{Array.from(draft?.displayName ?? '')[0]}</span>}
       <button type="button" disabled={pending} onClick={() => void changeAvatar(false)}>アイコンを選択</button>
       {avatar && <button type="button" disabled={pending} onClick={() => void changeAvatar(true)}>初期状態に戻す</button>}
       <small>PNG・JPEG、8 MB 以下。中央を正方形に切り抜いてこの端末に保存します。</small>
     </div>
+    <p>保存した項目は次の実行から反映されます。人格と長期記憶はモデルに送信されるため、秘密情報を入力しないでください。</p>
+    {draft && <form method="post" onSubmit={e => { e.preventDefault(); void save(profile); }}>
+      <label htmlFor="displayName">表示名</label>
+      <input id="displayName" maxLength={100} required disabled={pending} value={draft.displayName} onChange={e => update('displayName', e.target.value)}/>
+      <label htmlFor="model">モデル</label>
+      <select id="model" value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length} onChange={e => update('model', e.target.value)}>
+        <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>
+      </select>
+      <label htmlFor="soul">役割・人格</label>
+      <textarea id="soul" rows={3} required={profile.includes('soul')} disabled={pending} value={draft.soul} onChange={e => update('soul', e.target.value)}/>
+      <button type="submit" disabled={pending || !profile.length || (profile.includes('model') && !models.includes(draft.model))}>設定を保存</button>
+    </form>}
+    <div role="alert">{error}</div><div role="status">{status}</div>
+    {draft && <details><summary>詳細設定 · 長期記憶（MEMORY.md）</summary>
+      <form method="post" onSubmit={e => { e.preventDefault(); void save(['memory']); }}>
+        <label htmlFor="memory">{labels.memory}</label>
+        <textarea id="memory" rows={5} disabled={pending} value={draft.memory} onChange={e => update('memory', e.target.value)}/>
+        <button type="submit" disabled={pending || draft.memory === saved?.memory}>{labels.memory} を保存</button>
+      </form>
+    </details>}
+    </div>
     <Workspace key={bot} bot={bot}/>
-    {draft && (['displayName', 'model', 'soul', 'memory'] as const).map(field => {
-      const props = { name: field, id: field, value: draft[field], disabled: pending,
-        onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-          setDraft({ ...draft, [field]: e.target.value }); setStatus('');
-        } };
-      return <form key={field} aria-labelledby={`${field}-label`} method="post" onSubmit={e => { e.preventDefault(); void save(field); }}>
-        <label id={`${field}-label`} htmlFor={field}>{labels[field]}</label>
-        {field === 'displayName' ? <input {...props} maxLength={100} required/> : field === 'model' ? <select {...props} required value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length}>
-          <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>
-        </select> : <textarea {...props} rows={7} required={field === 'soul'}/>}
-        <button type="submit" disabled={pending || draft[field] === saved?.[field] || (field === 'model' && !models.includes(draft.model))}>{labels[field]} を保存</button>
-      </form>;
-    })}
   </section>;
 }
 

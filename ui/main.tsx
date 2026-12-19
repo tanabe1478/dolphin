@@ -109,16 +109,17 @@ function App() {
     } catch (e) { setError(String(e)); }
     finally { setCreating(false); }
   }
-  const nav = (id: string, label: React.ReactNode) => <button type="button" disabled={creating} aria-current={id === view ? 'page' : undefined} onClick={() => select(id)}>{label}</button>;
+  const nav = (id: string, label: React.ReactNode, compact?: string) => <button type="button" aria-label={compact && typeof label === 'string' ? label : undefined} data-compact={compact} disabled={creating} aria-current={id === view ? 'page' : undefined} onClick={() => select(id)}>{label}</button>;
   return <>
+    <div className="window-titlebar" aria-hidden="true"><span>Dolphin</span></div>
     <nav aria-label="ワークスペース">
-      <strong><span aria-hidden="true">◒</span> Dolphin</strong>
-      {nav(':inbox', counts.size ? `Inbox · 承認待ち ${items.filter(i => i.status === 'pending').length}` : 'Inbox')}
+      <strong><img className="brand-mark" src={new URL('../assets/dolphin-icon.svg', import.meta.url).href} alt=""/><span className="brand-name">Dolphin</span></strong>
+      {nav(':inbox', counts.size ? `Inbox · 承認待ち ${items.filter(i => i.status === 'pending').length}` : 'Inbox', 'Inbox')}
       <div className="cap">BOTS</div>
       <ul>{bots.map(b => {
         const work = items.filter(i => i.bot === b.id && i.conversation && group(i) !== '終了');
         const job = headline(work);
-        return <li key={b.id}>{nav(b.id, <span className="bot-row"><Avatar bot={b}/><span>{b.displayName}
+        return <li key={b.id} className={counts.has(b.id) || (job && needsHelp(job)) ? 'attention' : undefined}>{nav(b.id, <span className="bot-row" title={b.displayName}><Avatar bot={b}/><span>{b.displayName}
           {job && <small className={needsHelp(job) ? 'attention' : ''}>{needsHelp(job) ? '◆' : '●'} {group(job)} · {tally(job)}{work.length > 1 && ` ほか${work.length - 1}件`}</small>}
           {(running[b.id] || b.threads?.some(t => running[t.key])) && <small>● 応答中</small>}
         </span>{counts.has(b.id) && <span className="count" aria-label={`承認待ち ${counts.get(b.id)} 件`}>{counts.get(b.id)}</span>}</span>)}
@@ -135,16 +136,17 @@ function App() {
           </details>
         </div>}</li>;
       })}</ul>
-      {nav(':new', '＋ Bot を作成')}
       {bots.length > 1 && <><div className="cap">グループ</div>
         {rooms.map(r => <React.Fragment key={r.id}>{nav(`:room:${r.id}`, r.title + (r.busy ? ' · 応答中' : ''))}</React.Fragment>)}
         {nav(':group', '＋ グループ')}</>}
-      {nav(':app', 'アプリ設定')}
-      <small>ウィンドウを閉じても実行を続けます。終了はトレイから。</small>
+      {nav(':new', '＋ Bot を作成', '＋ Bot')}
+      <footer>{nav(':app', 'アプリ設定', '設定')}
+        <small>閉じても実行を続けます</small>
+      </footer>
     </nav>
     <main>
       <header><h1 title={title}>{bot && <Avatar bot={bot}/>}{title}{selected && panel === 'チャット' && ` / ${selected.title}`}</h1>
-      {bot && <button type="button" className={attention ? 'attention' : 'activity-trigger'} aria-expanded={activity && panel === 'チャット'} onClick={() => { setPanel('チャット'); setActivity(panel !== 'チャット' || !activity); }}>活動{attention ? ` · 要確認 ${attention}` : ''}</button>}
+      {bot && panel === 'チャット' && <button type="button" className={attention ? 'attention' : 'activity-trigger'} aria-expanded={activity && panel === 'チャット'} onClick={() => { setPanel('チャット'); setActivity(panel !== 'チャット' || !activity); }}>活動{attention ? ` · 要確認 ${attention}` : ''}</button>}
       {bot && <div className="switch" role="group" aria-label="Bot の表示">
         {(panel === 'チャット' ? ['設定'] : ['チャット', '自動実行', 'MCP', '設定']).map(name => <button key={name} type="button"
           aria-pressed={panel === name} onClick={() => { setActivity(false); setPanel(name); }}>{name}</button>)}

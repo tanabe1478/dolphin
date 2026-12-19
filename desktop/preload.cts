@@ -13,7 +13,7 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   connections(bot: string): Promise<Connections>;
   connect(bot: string, action: z.infer<typeof Action>): Promise<boolean>;
   startup(enabled?: boolean): Promise<import('./startup.ts').StartupState>;
-  chooseWorkspace(): Promise<string | null>;
+  chooseWorkspace(): Promise<string[]>;
   changeWorkspace(...args: Parameters<Core['changeWorkspace']>): Promise<boolean>;
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
   chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string): Promise<string>;

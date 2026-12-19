@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="90" y1="60" x2="920" y2="960" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#30312b"/>
+      <stop offset=".52" stop-color="#1d1e1a"/>
+      <stop offset="1" stop-color="#121411"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0" cy="0" r="1" gradientTransform="translate(760 250) rotate(135) scale(560)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#315be5" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#315be5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPink" cx="0" cy="0" r="1" gradientTransform="translate(220 830) rotate(-35) scale(500)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ae4adf" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#ae4adf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dolphin" x1="196" y1="344" x2="858" y2="666" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#66d9ef"/>
+      <stop offset=".55" stop-color="#8fd7ef"/>
+      <stop offset="1" stop-color="#ae81ff"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="302" y1="474" x2="773" y2="590" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8f8f2" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#66d9ef" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="70" y="160" width="880" height="670" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000" flood-opacity=".48"/>
+    </filter>
+    <filter id="shine" x="100" y="190" width="850" height="620" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="0" stdDeviation="18" flood-color="#66d9ef" flood-opacity=".25"/>
+    </filter>
+  </defs>
+
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#bg)"/>
+  <rect x="33" y="33" width="958" height="958" rx="223" fill="url(#glowBlue)"/>
+  <rect x="33" y="33" width="958" height="958" rx="223" fill="url(#glowPink)"/>
+  <rect x="47" y="47" width="930" height="930" rx="210" fill="none" stroke="#f8f8f2" stroke-opacity=".11" stroke-width="4"/>
+
+  <g filter="url(#shadow)">
+    <!-- Tail flukes -->
+    <path d="M280 492C226 423 142 405 96 449c67 13 108 49 132 105-48 22-89 68-103 126 70-18 122-58 158-119 18-30 17-49-3-69Z" fill="url(#dolphin)"/>
+    <path d="M236 545c-31-54-72-83-123-93 42-17 87-10 128 21l39 31-44 41Z" fill="#66d9ef" fill-opacity=".42"/>
+
+    <!-- Main body and beak -->
+    <path d="M240 554c58-164 214-267 393-250 102 10 180 53 229 125 17 25 39 43 67 54-42 34-97 47-154 36-21-4-41 4-55 22-48 62-113 96-196 99-97 3-167-32-226-78-20-16-39-20-58-8Z" fill="url(#dolphin)" filter="url(#shine)"/>
+    <path d="M298 560c89 39 181 54 271 29 67-19 109-50 151-98 15-17 36-25 57-21 52 10 101 2 139-11 5 7 9 15 13 24-42 34-97 47-154 36-21-4-41 4-55 22-48 62-113 96-196 99-97 3-167-32-226-78Z" fill="url(#belly)"/>
+
+    <!-- Dorsal fin -->
+    <path d="M469 331c50-71 112-113 185-126-21 55-24 103-8 145l-177-19Z" fill="#ae81ff"/>
+    <path d="M507 322c38-45 78-75 122-91-17 38-20 72-11 105l-111-14Z" fill="#d3b5ff" fill-opacity=".25"/>
+
+    <!-- Pectoral fin -->
+    <path d="M594 599c27 58 26 112-4 162-42-42-67-88-73-138l77-24Z" fill="#66d9ef"/>
+    <path d="M550 615c20 38 28 75 24 111-21-31-35-64-40-100l16-11Z" fill="#f8f8f2" fill-opacity=".18"/>
+
+    <!-- Face -->
+    <circle cx="742" cy="401" r="18" fill="#171815"/>
+    <circle cx="748" cy="395" r="6" fill="#e6db74"/>
+    <path d="M771 448c37 11 76 10 117-3" fill="none" stroke="#1d1e1a" stroke-opacity=".55" stroke-width="12" stroke-linecap="round"/>
+    <path d="M340 433c68-77 166-116 278-103" fill="none" stroke="#f8f8f2" stroke-opacity=".26" stroke-width="18" stroke-linecap="round"/>
+  </g>
+
+  <!-- Terminal-wave signature -->
+  <g transform="translate(246 785)">
+    <path d="M0 18c73-42 146-42 219 0s146 42 219 0" fill="none" stroke="#a6e22e" stroke-width="20" stroke-linecap="round"/>
+    <path d="m466 4 34 30-34 30" fill="none" stroke="#f92672" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M526 64h76" fill="none" stroke="#e6db74" stroke-width="18" stroke-linecap="round"/>
+  </g>
+</svg>

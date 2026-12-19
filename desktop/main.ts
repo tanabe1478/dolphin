@@ -59,7 +59,11 @@ function useCore<T>(work: Work<T>, tick = false) {
 async function start() {
   if (process.platform === 'win32') app.setAppUserModelId('local.dolphin.assistant');
   const win = new BrowserWindow({ show: !process.argv.includes('--tray'), width: 1060, height: 760, minWidth: 700, minHeight: 520,
-    backgroundColor: '#f7f9fc', autoHideMenuBar: true,
+    backgroundColor: '#1d1e1a', autoHideMenuBar: true,
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden' as const,
+      titleBarOverlay: { color: '#1d1e1a', symbolColor: '#f8f8f2', height: 38 },
+    }),
     webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   const show = () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
@@ -146,8 +150,8 @@ async function start() {
       return services.change(win, target, record.displayName, action.data);
     },
     chooseWorkspace: async () => {
-      const result = await dialog.showOpenDialog(win, { title: '作業フォルダを選択', properties: ['openDirectory'] });
-      return result.canceled || !result.filePaths.length ? null : realpath(result.filePaths[0]);
+      const result = await dialog.showOpenDialog(win, { title: '作業フォルダを追加', properties: ['openDirectory', 'multiSelections'] });
+      return result.canceled ? [] : Promise.all(result.filePaths.map(path => realpath(path)));
     },
     workspaceSettings: (bot: unknown) => interact(core => core.workspaceSettings(id.parse(bot))),
     changeWorkspace: async (bot: unknown, input: unknown) => {
@@ -162,7 +166,7 @@ async function start() {
         const result = await dialog.showMessageBox(win, {
           type: 'warning', title: 'Dolphin · 作業権限', defaultId: 0, cancelId: 0,
           buttons: ['キャンセル', '許可して保存'], message: `${record.displayName} に作業権限を許可しますか？`,
-          detail: `${scope}\n作業フォルダ: ${p.root}\n自動実行・ジョブ: ${p.background === 'off' ? '許可しない' : '許可した読み取りのみ'}\n\n操作ごとの確認はありません。出力は会話に残り、モデルに送信されます。保留中の作業にも適用されます。`,
+          detail: `${scope}\n作業フォルダ:\n${p.roots.map(root => `- ${root}`).join('\n')}\n自動実行・ジョブ: ${p.background === 'off' ? '許可しない' : '許可した読み取りのみ'}\n\n操作ごとの確認はありません。出力は会話に残り、モデルに送信されます。保留中の作業にも適用されます。`,
         });
         if (result.response !== 1) return false;
       }

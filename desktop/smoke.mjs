@@ -19,6 +19,9 @@ try {
   page.setDefaultTimeout(10000);
   page.on('pageerror', console.error);
   try {
+    const titlebar = await page.locator('.window-titlebar').boundingBox();
+    assert.equal(titlebar?.height, 38);
+    assert.equal(await page.locator('.window-titlebar').innerText(), 'Dolphin');
     await page.getByLabel('表示名').fill('秘書のあおい 🐬');
     const png = join(dir, 'avatar.png');
     await writeFile(png, await page.locator('header').screenshot());
@@ -59,7 +62,13 @@ try {
     assert.equal(await page.locator('header img.avatar').evaluate(img => img.naturalWidth), 96);
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByText('まだ履歴はありません。').waitFor();
+    if (!packaged) await desktop.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('startup');
+      ipcMain.handle('startup', () => 'on');
+    });
     await page.getByRole('button', { name: 'アプリ設定' }).click();
+    const startupBox = await page.getByRole('checkbox', { name: 'ログイン時に自動起動' }).boundingBox();
+    assert.ok(startupBox && startupBox.width <= 24 && startupBox.height <= 24, 'Startup checkbox should not stretch like a text field');
     if (packaged) {
       const toggle = page.getByRole('checkbox', { name: 'ログイン時に自動起動' });
       await toggle.waitFor();
@@ -156,16 +165,19 @@ try {
     await page.getByText('アイコンを保存しました。').waitFor();
     await page.locator('nav img.avatar').evaluate(img => img.decode());
     assert.equal(await page.locator('header img.avatar').evaluate(img => img.naturalWidth), 96);
-    const project = join(dir, 'project');
-    await mkdir(project);
-    await desktop.evaluate(({ dialog }, path) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    const project = join(dir, 'project'), notes = join(dir, 'notes');
+    await mkdir(project); await mkdir(notes);
+    await desktop.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths });
       dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
-    }, project);
+    }, [project, notes]);
     const workspace = page.getByRole('form', { name: '作業フォルダと権限' });
     await workspace.getByLabel('フルアクセス').check();
     await workspace.getByText(/フォルダ外のファイル操作/).waitFor();
-    await workspace.getByRole('button', { name: '作業フォルダを選択' }).click();
+    await workspace.getByRole('button', { name: '作業フォルダを追加' }).click();
+    await workspace.getByRole('list', { name: '選択した作業フォルダ' }).getByText(project).waitFor();
+    await workspace.getByRole('list', { name: '選択した作業フォルダ' }).getByText(notes).waitFor();
+    await workspace.getByRole('button', { name: `${notes} を削除` }).click();
     await workspace.getByRole('button', { name: '作業権限を保存' }).click();
     await workspace.getByText('保存をキャンセルしました。').waitFor();
     await workspace.getByText('保存済み：無効').waitFor();
@@ -175,8 +187,11 @@ try {
     await workspace.getByRole('button', { name: '作業権限を保存' }).click();
     await workspace.getByText('作業権限を保存しました。次の実行から反映されます。').waitFor();
     await page.getByRole('textbox', { name: '表示名' }).fill('あおい さん');
-    await page.getByRole('button', { name: '表示名 を保存' }).click();
+    await page.getByLabel('役割・人格').fill('テスト用の役割');
+    await page.getByRole('button', { name: '設定を保存', exact: true }).click();
+    await page.getByText('表示名・人格 · SOUL.md を保存しました。').waitFor();
     await page.getByRole('heading', { name: 'あおい さん' }).waitFor();
+    await page.getByText(/詳細設定 · 長期記憶/).click();
     await page.getByRole('textbox', { name: '長期記憶 · MEMORY.md' }).fill('新しい記憶');
     await page.getByRole('button', { name: '長期記憶 · MEMORY.md を保存' }).click();
     await page.getByText('長期記憶 · MEMORY.md を保存しました。').waitFor();
@@ -185,6 +200,7 @@ try {
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
     await page.getByRole('button', { name: '設定', exact: true }).click();
     await workspace.getByText('保存済み：ツールを個別に選ぶ').waitFor();
+    assert.equal(await page.getByLabel('役割・人格').inputValue(), 'テスト用の役割');
     assert.equal(await workspace.getByLabel('読み取り (read)').isChecked(), true);
     await workspace.getByLabel('無効').check();
     await workspace.getByRole('button', { name: '作業権限を保存' }).click();
@@ -240,7 +256,10 @@ try {
     await page.getByText('キャンセル済み', { exact: true }).waitFor();
     await desktop.evaluate(({ ipcMain }, { id, avatar }) => {
       const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断した仕事' };
-      const bots = [{ id, displayName: 'あおい さん' }, { id: 'second', displayName: 'もう一人', avatar }];
+      const model = { provider: 'openai-codex', modelId: 'gpt-5.6-sol' };
+      const bots = [{ ...model, id, displayName: 'あおい さん' }, { ...model, id: 'second', displayName: 'もう一人', avatar }];
+      ipcMain.removeHandler('approvalMode');
+      ipcMain.handle('approvalMode', () => 'ask');
       let release;
       const delayed = new Promise(resolve => { release = resolve; });
       let answered = false;
@@ -260,7 +279,7 @@ try {
       ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
         { id: '1', role: 'tools', calls: [{ id: 'tool', state: 'ok', name: 'lookup', input: 'query: •••', ms: 150, result: '3 件' }] },
         { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
-      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '別のBotの応答' }, { id: '5', role: 'assistant', text: '続きの返答' }] : [] }));
+      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: '続きの返答' }] : [] }));
     }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByRole('button', { name: /あおい さん/ }).click();
@@ -290,6 +309,9 @@ try {
     await page.getByLabel('メッセージ').fill('すぐ終わる作業');
     await page.getByRole('button', { name: '送信 ↑' }).click();
     await page.getByText('別のBotの応答').waitFor();
+    await page.getByRole('heading', { name: '調査結果' }).waitFor();
+    assert.equal(await page.locator('.assistant table').count(), 1);
+    assert.equal(await page.locator('.assistant code').getByText('backend_unavailable').count(), 1);
     await page.getByRole('button', { name: '送信 ↑' }).waitFor();
     assert.equal(await page.locator('.assistant img.avatar').count(), 2);
     await page.locator('.assistant img.avatar').first().evaluate(img => img.decode());

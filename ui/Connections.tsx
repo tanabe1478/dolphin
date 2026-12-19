@@ -47,8 +47,10 @@ export function Connections({ bot, nameFor }: { bot: string; nameFor: (id: strin
     catch (error) { setError(String(error)); }
     finally { setPending(false); }
   }
-  return <section className="panel">
+  return <section className="panel connections">
     <Services bot={bot} name={nameFor(bot)} changed={() => { setTools(undefined); setError(''); }}/>
+    <div className="columns">
+    <section className="settings-card discovery">
     <h2>MCP ツール</h2>
     <p>サービス連携とローカルサーバーのツール一覧を取得します。Google の API 権限はツール実行時に確認されます。</p>
     <button type="button" onClick={discover} disabled={pending}>{pending ? '確認中…' : '接続を確認'}</button>
@@ -58,6 +60,10 @@ export function Connections({ bot, nameFor }: { bot: string; nameFor: (id: strin
       <b>{t.server} / {t.name}</b><p>{t.description}</p>
       <details><summary>入力スキーマ</summary><pre>{JSON.stringify(t.inputSchema, null, 2)}</pre></details>
     </li>)}</ul>
-    <ServerSettings bot={bot} nameFor={nameFor} changed={() => { setTools(undefined); setError(''); }}/>
+    </section>
+    <section className="settings-card">
+      <ServerSettings bot={bot} nameFor={nameFor} changed={() => { setTools(undefined); setError(''); }}/>
+    </section>
+    </div>
   </section>;
 }

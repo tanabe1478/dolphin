@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body><img id="icon" src="dolphin-icon.svg" hidden><script>
+window.renderIcon = async size => {
+  const image = document.querySelector('#icon');
+  if (!image.complete) await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; });
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, 0, 0, size, size);
+  return canvas.toDataURL('image/png');
+};
+</script></body></html>

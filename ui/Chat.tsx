@@ -8,6 +8,7 @@ import { ModelPicker } from './Settings.tsx';
 import { Rules } from './Connections.tsx';
 import { activeWork, byPriority, headline } from './work.ts';
 import { Approval, ApprovalPicker } from './Approval.tsx';
+import { MarkdownText } from './Markdown.tsx';
 
 const api = window.dolphin;
 type Bot = Awaited<ReturnType<Bridge['list']>>[number];
@@ -32,16 +33,22 @@ export function Message({ bot, at, children }: { bot?: Bot; at?: number; childre
 }
 
 const marks = { ok: '✓ 成功', running: '● 実行中', error: '× エラー', unknown: '結果未確認' };
+function OperationRow({ call }: { call: Operation }) {
+  const [open, setOpen] = useState(call.state === 'error');
+  useEffect(() => { if (call.state === 'error') setOpen(true); }, [call.state]);
+  return <details className={`operation ${call.state}`} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{marks[call.state]}　{call.server && `${call.server} / `}{call.name}{call.ms !== undefined && ` · ${(call.ms / 1000).toFixed(2)} 秒`}</summary>
+    <p>入力（値は一部非表示）<br/>{call.input}</p>{call.result && <p>結果：{call.result}</p>}
+  </details>;
+}
 function Operations({ calls }: { calls: Operation[] }) {
   const failed = calls.some(c => c.state === 'error');
   const current = calls.find(c => c.state === 'running');
+  const [open, setOpen] = useState(failed || !!current);
   if (!calls.length) return null;
-  return <details className="operations" open={failed || !!current}>
+  return <details className="operations" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{calls.length} 件の操作 · {current ? `${current.name} 実行中` : failed ? 'エラーあり' : calls.at(-1)?.name}</summary>
-    {calls.map(c => <details key={c.id} className={`operation ${c.state}`} open={c.state === 'error'}>
-      <summary>{marks[c.state]}　{c.server && `${c.server} / `}{c.name}{c.ms !== undefined && ` · ${(c.ms / 1000).toFixed(2)} 秒`}</summary>
-      <p>入力（値は一部非表示）<br/>{c.input}</p>{c.result && <p>結果：{c.result}</p>}
-    </details>)}
+    {calls.map(call => <OperationRow key={call.id} call={call}/>)}
   </details>;
 }
 function BatchTrace({ bot, job, batch }: { bot: string; job: string; batch: number }) {
@@ -185,12 +192,12 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={m.id} bot={m.role === 'user' ? undefined : bot} at={m.at}>
-          <p>{m.text}</p>
+          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText>{m.text}</MarkdownText>}
           {m.job && m.batch && <BatchTrace bot={bot.id} job={m.job} batch={m.batch}/>}
         </Message>;
       })}
       {busy && <Message bot={bot}>
-        {(progress?.text || feed?.partial) && <p>{progress?.text || feed?.partial}</p>}
+        {(progress?.text || feed?.partial) && <MarkdownText>{progress?.text || feed?.partial || ''}</MarkdownText>}
         <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small></Message>}
       {feed?.pending?.map(i => <Message key={i.id}><small>{i.mode === 'steer' ? '追加指示 · 反映待ち' : '次の応答待ち'}</small><p>{i.text}</p></Message>)}
       {!!choice.length && <li>どの仕事を再開しますか？（再承認は不要です）

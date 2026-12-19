@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Message } from './Chat.tsx';
+import { MarkdownText } from './Markdown.tsx';
 import type { Bridge } from '../desktop/preload.cts';
 
 type Bots = Awaited<ReturnType<Bridge['list']>>;
@@ -78,7 +79,7 @@ export function GroupChat({ room, bots, visible, revision, refresh }: {
       {!turns.length && <li>全員に相談するか、@で返信するBotを選んでください。発言はグループ内で共有されます。</li>}
       {turns.map(turn => <React.Fragment key={turn.id}>
         <Message at={turn.at}><small>{turn.replies.map(r => `@${bots.find(b => b.id === r.bot)?.displayName}`).join(' ')}</small><p>{turn.text}</p></Message>
-        {turn.replies.map(r => <Message key={r.bot} bot={bots.find(b => b.id === r.bot)}><p>{r.result ?? (r.failed ? '応答できませんでした。認証とモデル設定を確認してください。' : '応答待ち…')}</p></Message>)}
+        {turn.replies.map(r => <Message key={r.bot} bot={bots.find(b => b.id === r.bot)}><MarkdownText>{r.result ?? (r.failed ? '応答できませんでした。認証とモデル設定を確認してください。' : '応答待ち…')}</MarkdownText></Message>)}
       </React.Fragment>)}
     </ol>
     <div role="alert">{error}</div>

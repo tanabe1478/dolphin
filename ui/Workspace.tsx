@@ -14,33 +14,35 @@ const api = window.dolphin;
 export function Workspace({ bot }: { bot: string }) {
   const [saved, setSaved] = useState<Settings>();
   const [mode, setMode] = useState<Mode>('off');
-  const [root, setRoot] = useState('');
+  const [roots, setRoots] = useState<Policy['roots']>([]);
   const [selected, setSelected] = useState<NonNullable<Policy['tools']>>([]);
   const [background, setBackground] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   function load(value: Settings) {
-    setSaved(value); setMode(value.policy?.mode ?? 'off'); setRoot(value.policy?.root ?? '');
+    setSaved(value); setMode(value.policy?.mode ?? 'off'); setRoots(value.policy?.roots ?? []);
     setSelected(value.policy?.tools ?? []); setBackground(value.policy?.background === 'read-only');
   }
   useEffect(() => { api.workspaceSettings(bot).then(load).catch(e => setError(String(e))); }, [bot]);
   const canRead = mode !== 'off' && mode !== 'full-access' && (mode !== 'custom' || selected.some(t => t !== 'edit' && t !== 'write'));
   async function choose() {
     setBusy(true); setError(''); setStatus('');
-    try { const path = await api.chooseWorkspace(); if (path) setRoot(path); }
-    catch (e) { setError(String(e)); }
+    try {
+      const paths = await api.chooseWorkspace();
+      if (paths.length) setRoots(current => [...new Set([...current, ...paths])]);
+    } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
   async function save() {
     if (!saved || busy) return;
     setStatus(''); setError('');
-    if (mode !== 'off' && !root) return setError('作業フォルダを選択してください。');
+    if (mode !== 'off' && !roots.length) return setError('作業フォルダを1つ以上選択してください。');
     if (mode === 'custom' && !selected.length) return setError('ツールを1つ以上選択してください。');
     setBusy(true);
     try {
       const policy: Policy | null = mode === 'off' ? null : {
-        mode, root, background: canRead && background ? 'read-only' : 'off',
+        mode, roots, background: canRead && background ? 'read-only' : 'off',
         ...(mode === 'custom' ? { tools: selected } : {}),
       };
       if (!await api.changeWorkspace(bot, { version: saved.version, policy })) return setStatus('保存をキャンセルしました。');
@@ -62,8 +64,15 @@ export function Workspace({ bot }: { bot: string }) {
     </fieldset>
     {mode !== 'off' && <>
       {mode === 'full-access' && <strong role="alert">フォルダ外のファイル操作・削除やシェル実行も許可します。作業フォルダは開始位置にすぎません。</strong>}
-      <div className="folder-row"><button type="button" disabled={busy} onClick={choose}>作業フォルダを選択</button>
-        <output>{root || '未選択（必須）'}</output></div>
+      <section className="folders" aria-labelledby="workspace-folders">
+        <h3 id="workspace-folders">作業フォルダ（1つ以上）</h3>
+        <button type="button" disabled={busy} onClick={choose}>作業フォルダを追加</button>
+        {roots.length ? <ul aria-label="選択した作業フォルダ">{roots.map(root => <li key={root}>
+          <output>{root}</output>
+          <button type="button" className="remove-folder" disabled={busy}
+            aria-label={`${root} を削除`} onClick={() => setRoots(current => current.filter(value => value !== root))}>削除</button>
+        </li>)}</ul> : <small>未選択（必須）</small>}
+      </section>
       {mode === 'custom' && <fieldset disabled={busy}><legend>許可するツール（1つ以上）</legend>
         {(Object.keys(tools) as (keyof typeof tools)[]).map(key => <div key={key}>
           <input type="checkbox" name="tools" id={`tool-${key}`} value={key} checked={selected.includes(key)}

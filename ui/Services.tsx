@@ -40,8 +40,9 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
     <p>{name} のチャット・自動実行・Worker に適用されます。取得した情報はモデルにも送信されます。</p>
     <div role="status">{status}</div><div role="alert">{error}</div>
     {connections && <div className="services">
-      <details>
-        <summary>Google Workspace <small>{google ? `${google.email} · ${google.method === 'gws' ? 'gws' : 'OAuth'}` : '未接続'}</small></summary>
+      <div className="service-card">
+      <details className={google && 'connected'}>
+        <summary>Google Workspace <span className="badge">{google ? '接続済み' : '未接続'}</span><small>{google ? `${google.email} · ${google.method === 'gws' ? 'gws' : 'OAuth'}` : 'Gmail · カレンダー · Drive · Docs · Sheets'}</small><span className="service-action">{google ? '権限を変更' : '接続を設定'}</span></summary>
         <form key={JSON.stringify(google)} method="post" aria-label="Google Workspace 連携" onSubmit={event => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
@@ -65,11 +66,13 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
             </select>
           </div>)}
           <button type="submit" disabled={busy}>{method === 'gws' ? 'gws で接続' : 'JSON を選択して Google に接続'}</button>
-          {google && <button type="button" className="danger" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'google' })}>Google を解除</button>}
         </form>
       </details>
-      <details>
-        <summary>Linear <small>{linear ? `${linear.method === 'oauth' ? 'OAuth' : 'API キー'} · ${linear.write ? '書き込み可' : '読み取り専用'} · ${linear.tools.length} ツール` : '未接続'}</small></summary>
+      {google && <button type="button" className="danger" aria-label="Google を解除" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'google' })}>解除</button>}
+      </div>
+      <div className="service-card">
+      <details className={linear && 'connected'}>
+        <summary>Linear <span className="badge">{linear ? '接続済み' : '未接続'}</span><small>{linear ? `${linear.method === 'oauth' ? 'OAuth' : 'API キー'} · ${linear.write ? '書き込み可' : '読み取り専用'} · ${linear.tools.length} ツール` : '公式 MCP · OAuth / API キー'}</small><span className="service-action">{linear ? '再接続' : '接続を設定'}</span></summary>
         <form method="post" aria-label="Linear 連携" onSubmit={event => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
@@ -91,9 +94,10 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
           </>}
           <div><input type="checkbox" id="linear-write" name="write" disabled={busy}/><label htmlFor="linear-write">書き込みを含む公式 MCP ツールを許可</label></div>
           <button type="submit" disabled={busy}>{linearMethod === 'oauth' ? 'ブラウザで Linear に接続' : 'Linear に接続'}</button>
-          {linear && <button type="button" className="danger" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'linear' })}>Linear を解除</button>}
         </form>
       </details>
+      {linear && <button type="button" className="danger" aria-label="Linear を解除" disabled={busy} onClick={() => connect({ kind: 'disconnect', service: 'linear' })}>解除</button>}
+      </div>
     </div>}
   </>;
 }
