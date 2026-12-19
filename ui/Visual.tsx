@@ -1,3 +1,4 @@
+import { Planner } from './Planner.tsx';
 import { Plot, Diagram, Heatmap, Gantt } from './AdvancedVisual.tsx';
 import React, { useState } from 'react';
 import type { Visual, View } from '../src/visual.ts';
@@ -43,10 +44,10 @@ function Chart({ view }: { view: Extract<View, { type: 'line' | 'donut' }> }) {
       <div className="viz-value" aria-live="polite">{format.format(values[selected])} {unit}{!line && ` · ${percent(values[selected]).toFixed(1)}%`}</div>
       {line ? <svg viewBox="0 0 440 185" aria-label={view.title} role="img">
         {[24,91,158].map(h => <path key={h} d={`M16 ${h} H424`} stroke="var(--border)" strokeDasharray="4 5"/>)}
-        <polyline fill="none" stroke={palette[0]} strokeWidth="3" strokeLinejoin="round" points={values.map((v,i) => `${x(i)},${y(v)}`).join(' ')}/>
+        <polyline fill="none" stroke="var(--cyan)" strokeWidth="3" strokeLinejoin="round" points={values.map((v,i) => `${x(i)},${y(v)}`).join(' ')}/>
         <path d={`M${x(selected)} 12 V170`} stroke="var(--text-soft)" strokeDasharray="3 3"/>
         {items.map(([label,n], i) => <g key={i} onMouseEnter={() => pick(i)} onClick={() => pick(i)}>
-          <circle cx={x(i)} cy={y(n)} r={selected === i ? 6 : 3} fill={selected === i ? 'white' : palette[0]}/>
+          <circle cx={x(i)} cy={y(n)} r={selected === i ? 6 : 3} fill={selected === i ? 'white' : 'var(--cyan)'}/>
           <rect x={x(i)-Math.min(16,204/(items.length-1))} width={Math.min(32,408/(items.length-1))} height="185" fill="transparent"><title>{label} · {n}{unit}</title></rect>
         </g>)}
       </svg> : <svg viewBox="0 0 200 200" className="viz-ring" aria-label={view.title} role="img">
@@ -58,12 +59,13 @@ function Chart({ view }: { view: Extract<View, { type: 'line' | 'donut' }> }) {
       <small>{line ? `最小 ${format.format(low)} · 最大 ${format.format(high)} ${unit}` : `合計 ${format.format(total)} ${unit}`}</small>
     </div>
     <div className="viz-legend">{items.map(([label,n], i) => <button type="button" key={i} aria-pressed={selected === i} onClick={() => pick(i)}>
-      <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill={palette[line ? 0 : i]}/></svg>
+      <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill={line ? 'var(--cyan)' : palette[i]}/></svg>
       <span>{label}</span><b>{format.format(n)} {unit}</b></button>)}</div>
   </div>;
 }
 
 function Panel({ view }: { view: View }) {
+  if (view.type === 'planner') return <Planner view={view}/>;
   if ("nodes" in view) return <Diagram view={view}/>;
   if (view.type === "heatmap") return <Heatmap view={view}/>;
   if (view.type === "gantt") return <Gantt view={view}/>;
@@ -75,12 +77,39 @@ function Panel({ view }: { view: View }) {
   </details>)}</div>;
 }
 
+const icons = {
+  chart: 'M3 3v18h18 M7 16l5-7 4 3 5-8',
+  calendar: 'M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M8 15h2 M14 15h2',
+  layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  compass: 'M12 2a10 10 0 1 0 .01 0 M16 8l-2 6-6 2 2-6z',
+  list: 'M3 6l1 1 2-3 M10 6h11 M3 12l1 1 2-3 M10 12h11 M3 18l1 1 2-3 M10 18h11',
+  idea: 'M9 17h6c0-4 4-4 4-9a7 7 0 0 0-14 0c0 5 4 5 4 9z M10 21h4',
+};
+const themes = { ocean: '海', forest: '森', sunset: '夕暮れ', violet: 'すみれ' };
 export function VisualCard({ data }: { data: Visual }) {
   const [active, select] = useState(0);
-  return <section className="viz" aria-label={data.title}>
-    <strong>{data.title}</strong>
-    <div className="viz-strip" role="group" aria-label="表示切り替え">{data.views.map((v,i) =>
-      <button type="button" key={i} aria-pressed={i === active} onClick={() => select(i)}>{v.title}</button>)}</div>
-    {data.views.map((view, i) => <div key={i} hidden={active !== i}><Panel view={view}/></div>)}
-  </section>;
+  const [theme, setTheme] = useState(data.theme ?? 'ocean');
+  const [expanded, expand] = useState(false);
+  const frame = React.useRef<HTMLDialogElement>(null);
+  const icon = data.icon ?? (data.views[active].type === 'planner' ? 'calendar' : 'chart');
+  // Keep the same subtree in the top layer so switching modes preserves local edits and focus.
+  return <dialog className="viz-frame" ref={frame} role={expanded ? 'dialog' : 'presentation'}
+    aria-label={expanded ? '全画面表示' : undefined} onClose={e => { if (e.target === e.currentTarget) expand(false); }}>
+    <section className="viz" aria-label={data.title} data-theme={theme}>
+      <div className="viz-heading">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><path d={icons[icon]} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>
+        <strong>{data.title}</strong>
+        <select aria-label="配色テーマ" value={theme} onChange={e => setTheme(e.target.value as keyof typeof themes)}>
+          {Object.entries(themes).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <button type="button" onClick={() => {
+          if (frame.current?.open) frame.current.close();
+          else { frame.current?.showModal(); expand(true); }
+        }}>{expanded ? '元のサイズに戻す' : '全画面表示'}</button>
+      </div>
+      <div className="viz-strip" role="group" aria-label="表示切り替え">{data.views.map((v,i) =>
+        <button type="button" key={i} aria-pressed={i === active} onClick={() => select(i)}>{v.title}</button>)}</div>
+      {data.views.map((view, i) => <div key={i} hidden={active !== i}><Panel view={view}/></div>)}
+    </section>
+  </dialog>;
 }

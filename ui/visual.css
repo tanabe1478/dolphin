@@ -3,13 +3,13 @@
   border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-soft);
   font-variant-numeric: tabular-nums;
 }
-.viz > strong { font-size: 1.1rem }
+.viz-heading strong { font-size: 1.1rem }
 .viz small { color: var(--text-soft) }
 .viz .viz-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 12px }
 .viz .viz-strip input { max-width: 100%; flex: 1; min-width: 8rem }
 .viz button { min-width: 0; max-width: 100%; padding: 6px 10px; font-size: .88rem; font-weight: 500; color: var(--text-soft); background: var(--surface-raised); border: 1px solid transparent; box-shadow: none; white-space: normal }
 .viz button:hover { border-color: var(--border-strong) }
-.viz button[aria-pressed=true] { color: var(--cyan); border-color: var(--cyan); background: #66d9ef10 }
+.viz button[aria-pressed=true] { color: var(--cyan); border-color: var(--cyan); background: color-mix(in srgb,var(--cyan) 8%,transparent) }
 .viz .viz-value { font-size: 1.45rem; font-weight: 650; letter-spacing: -.02em }
 .viz-chart { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,235px),1fr)); align-items: center; gap: 16px }
 .viz-chart > div:first-child > svg { display: block; width: 100%; margin: 6px auto; cursor: pointer }
@@ -52,3 +52,24 @@
 .viz-branch .viz-branch::before, .viz-branch:has(> div) > button::after { content: ''; width: 16px; position: absolute; top: 50%; border-top: 1px solid var(--border-strong) }
 .viz-branch .viz-branch::before { left: -16px }
 .viz-branch:has(> div) > button::after { right: -17px }
+.markdown .viz-frame { display: block; position: static; color: inherit; background: none; width: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; overflow: visible }
+.markdown .viz-frame:modal { position: fixed; inset: 38px 0 0; height: calc(100dvh - 38px); overflow: auto; background: var(--canvas); padding: 1rem; overscroll-behavior: contain }
+.viz-frame:modal::backdrop, .viz-preview::backdrop { background: #0009 }
+.markdown .viz-frame:modal .viz { margin: 0 auto; max-width: 1500px; min-height: 100% }
+.viz-frame:modal .viz :is(.viz-network,.viz-tree,.viz-legend,.table-scroll) { max-height: 68vh }
+.viz[data-theme=forest] { --cyan: #a6e89e; --surface-soft: #152821; --surface-raised: #20392c; --purple: #88bba8 }
+.viz[data-theme=sunset] { --cyan: #ffb181; --surface-soft: #30211f; --surface-raised: #442d29; --purple: #e693aa }
+.viz[data-theme=violet] { --cyan: #d7bbff; --surface-soft: #241e34; --surface-raised: #392d50; --purple: #a692ff }
+.viz[data-theme=ocean] { --surface-soft: #16232c; --surface-raised: #233843 }
+.markdown .viz[data-theme] { border-top: 3px solid var(--cyan); accent-color: var(--cyan) }
+.viz-heading, .viz-actions, .viz-plan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.viz-heading svg { color: var(--cyan) }
+.viz-heading strong { flex: 1 1 9rem }
+.viz-heading select { width: auto; font-size: .85rem }
+.viz-plan-row { border: 1px solid transparent; border-bottom-color: var(--border); padding-block: 6px }
+.viz-plan-row[data-over=true] { border-color: var(--cyan) }
+.viz-plan-row input[type=text] { flex: 2 1 10rem; min-width: 0 }
+.viz-plan-row input[type=date] { flex: 1 1 10rem; min-width: 0 }
+.viz-plan-row:has(:checked) input[type=text] { text-decoration: line-through; color: var(--muted) }
+.viz-grip { color: var(--cyan); font-size: 1.3rem; cursor: grab; user-select: none; padding: .25rem }
+.viz-preview { max-width: min(90vw,38rem); max-height: 75vh; color: var(--text); background: var(--surface-soft); border: 1px solid var(--cyan); border-radius: var(--radius-lg); overflow-wrap: anywhere }

@@ -302,7 +302,8 @@ try {
         paused.status = 'completed';
       });
       const partial = [
-        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '高度な可視化', views: [
+        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '高度な可視化', theme: 'forest', icon: 'calendar', views: [
+          { type: 'planner', title: '日程案', items: [['調査',''],['設計','2026-04-02']] },
           { type: 'radar', title: '性能', max: 10, items: [['速度', 3], ['品質', 8], ['費用', 6]] },
           { type: 'scatter', title: '分布', x: '時間', y: '金額', items: [['サンプルA', -2, 7], ['サンプルB', 0, 7]] },
           { type: 'heatmap', title: '密度', labels: ['北'], columns: ['朝','夜'], values: [[2,9]] },
@@ -382,6 +383,30 @@ try {
     await page.getByText('合計 500 円').waitFor();
     await page.getByRole('progressbar', { name: '進捗' }).waitFor();
     const advanced = page.getByRole('region', { name: '高度な可視化' });
+    assert.equal(await advanced.getAttribute('data-theme'), 'forest');
+    await advanced.getByLabel('配色テーマ').selectOption('violet');
+    await advanced.getByLabel('1件目の項目').fill('仕様確認');
+    await advanced.getByLabel('1件目の日付').fill('2026-04-01');
+    await advanced.getByLabel('1件目を完了').check();
+    await advanced.getByRole('button', { name: '全画面表示' }).click();
+    await page.getByRole('dialog', { name: '全画面表示' }).waitFor();
+    const rows = advanced.locator('.viz-plan-row');
+    await rows.first().locator('.viz-grip').dragTo(rows.last().locator('.viz-grip'));
+    assert.equal(await advanced.getByLabel('2件目の項目').inputValue(), '仕様確認');
+    await advanced.getByRole('button', { name: '2件目を上へ' }).click();
+    await advanced.getByRole('button', { name: '計画をプレビュー' }).click();
+    const preview = page.getByRole('dialog', { name: '計画のプレビュー' });
+    await preview.getByText('完了 · 2026-04-01 · 仕様確認', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    await advanced.getByRole('button', { name: '元のサイズに戻す' }).click();
+    await advanced.getByRole('button', { name: '全画面表示' }).waitFor();
+    assert.equal(await advanced.getByLabel('1件目の項目').inputValue(), '仕様確認');
+    assert.equal(await advanced.getAttribute('data-theme'), 'violet');
+    await advanced.getByRole('button', { name: '＋ 項目を追加' }).click();
+    assert.ok(await advanced.getByRole('button', { name: '計画をプレビュー' }).isDisabled());
+    await advanced.getByRole('button', { name: '3件目を除く' }).click();
+    await advanced.getByRole('button', { name: '性能' }).click();
     await advanced.getByRole('button', { name: /品質/ }).click();
     await advanced.locator('[aria-live]').filter({ hasText: '品質 · 8 / 10' }).waitFor();
     await advanced.getByRole('button', { name: '分布' }).click();
@@ -390,7 +415,9 @@ try {
     await advanced.getByRole('button', { name: '密度' }).click();
     await advanced.getByRole('button', { name: '北 夜 9' }).click();
     await advanced.getByText('北 · 夜：9').waitFor();
-    await advanced.getByRole('button', { name: '計画' }).click();
+    await advanced.getByRole('button', { name: '日程案' }).click();
+    assert.equal(await advanced.getByLabel('1件目の項目').inputValue(), '仕様確認');
+    await advanced.getByRole('button', { name: '計画', exact: true }).click();
     await advanced.getByRole('button', { name: '検証' }).click();
     await advanced.getByText(/検証 · .*1日間/).waitFor();
     const diagrams = page.getByRole('region', { name: '図解サンプル' });

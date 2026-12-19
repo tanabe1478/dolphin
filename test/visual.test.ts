@@ -41,3 +41,12 @@ test('advanced chart bounds, calendar dates and matrix dimensions', () => {
     { ...gantt, items: [['a','2024-02-29','2024-02-27']] }, { ...gantt, items: [['a','2025-02-29','2025-03-01']] },
     { ...scatter, items: [['a',1]] }]) expect(readVisual(block([invalid]))).toBeUndefined();
 });
+
+test('planner accepts only plain task names and calendar dates, with trusted theme and icon keys', () => {
+  const planner = { title, type: 'planner', items: [['試作',''],['確認','2028-02-29']] };
+  const source = block([planner]).replace('{','{"theme":"violet","icon":"list",');
+  expect(readVisual(source)).toMatchObject({ theme: 'violet', icon: 'list', views: [planner] });
+  for (const s of [source.replace('list','<svg>'),source.replace('violet','url(x)'),source.replace('2028','2027'),
+    source.replace('試作','a\\nb'),block([{ ...planner, items: Array(21).fill(['項目','']) }]),
+    block([{ ...planner, submit: 'send' }])]) expect(readVisual(s)).toBeUndefined();
+});
