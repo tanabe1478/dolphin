@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
@@ -16,7 +16,7 @@ async function setup() {
   const app = await open();
   await app.create('alpha', model, 'first');
   await app.create('beta', model, 'other');
-  return { app, open, faux, cleanup: () => rm(dir, { recursive: true, force: true }) };
+  return { app, open, faux, dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
 test('named conversations isolate turns and route a sleeping approval back to its origin after restart', async () => {
@@ -151,5 +151,47 @@ test('automatic approval is opt-in per Bot and proposal type, runs only after su
     await app.chat('alpha', 'remember', 'two');
     expect((await app.inbox())[0]).toMatchObject({ kind: 'memory', status: 'pending' });
     expect((await app.settings('alpha')).memory).not.toContain('milk');
+  } finally { await app.close(); await f.cleanup(); }
+});
+
+test('research is opt-in, survives restart and never auto-approves regular work', async () => {
+  const f = await setup();
+  let app = f.app;
+  try {
+    await app.approvalMode('alpha', 'research');
+    await app.automaticMemory('alpha', true);
+    await app.close(); app = await f.open();
+    expect(await app.approvalMode('alpha')).toBe('memoryResearch');
+    expect(await app.approvalMode('beta')).toBe('ask');
+    await app.automaticMemory('alpha', false);
+    expect(await app.approvalMode('alpha')).toBe('research');
+    f.faux.setResponses([proposal('worker', 'publish')]);
+    await app.chat('alpha', 'publish separately', 'manual');
+    expect((await app.inbox())[0]).toMatchObject({ status: 'pending' });
+  } finally { await app.close(); await f.cleanup(); }
+});
+
+test.each(['connection', 'permission', 'auth'])('restricted analysis keeps its scope and reports %s', async waitReason => {
+  const f = await setup();
+  let app = f.app;
+  try {
+    await app.approvalMode('alpha', 'research');
+    f.faux.setResponses([fauxAssistantMessage([fauxToolCall('propose', { kind: 'worker', research: true, text: 'compare' })], { stopReason: 'toolUse' }), fauxAssistantMessage('queued')]);
+    await app.chat('alpha', 'compare', 'one');
+    expect((await app.inbox())[0]).toMatchObject({ status: 'queued', research: true });
+    await app.approvalMode('alpha', 'both');
+    await app.close();
+    await writeFile(join(f.dir, 'mcp.json'), JSON.stringify({ mcpServers: { example: { command: 'unused', allow: { alpha: ['example'] } } } }));
+    app = await f.open();
+    const seen: string[] = [];
+    f.faux.setResponses([request => {
+      for (const message of request.messages) {
+        if (message.role === 'system') seen.push(...(message.toolsAdded ?? []).map(tool => tool.name));
+      }
+      return fauxAssistantMessage([fauxToolCall('job_update', { action: 'blocked', note: 'check', waitReason })], { stopReason: 'toolUse' });
+    }, fauxAssistantMessage('held')]);
+    await app.tick();
+    expect(seen.sort()).toEqual(['job_status', 'job_update']);
+    expect((await app.inbox())[0]).toMatchObject({ status: 'blocked', waitReason, research: true });
   } finally { await app.close(); await f.cleanup(); }
 });

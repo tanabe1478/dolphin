@@ -5,7 +5,7 @@ export const groups = ['判断が必要', '作業中', '外部待ち', '待機�
 export function group(i: Work) {
   if (i.stop) return '待機中';
   switch (i.status) {
-    case 'blocked': return i.waitReason === 'external' ? '外部待ち' : '判断が必要';
+    case 'blocked': return i.waitReason === 'external' || i.waitReason === 'connection' ? '外部待ち' : '判断が必要';
     case 'pending': case 'failed': case 'unverified': return '判断が必要';
     case 'running': return '作業中';
     case 'queued': case 'partial': case 'retry': return '待機中';

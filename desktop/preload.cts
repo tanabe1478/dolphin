@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
   chooseDraftAvatar(): Promise<{ token: string; preview: string } | undefined>;
@@ -15,6 +15,8 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   startup(enabled?: boolean): Promise<import('./startup.ts').StartupState>;
   chooseWorkspace(): Promise<string[]>;
   changeWorkspace(...args: Parameters<Core['changeWorkspace']>): Promise<boolean>;
+  changeToolRule(...args: Parameters<Core['changeToolRule']>): Promise<boolean>;
+  startTeam(plan: Parameters<Core['startTeam']>[0]): Promise<boolean>;
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
   chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string): Promise<string>;
   models(): Promise<string[]>;
@@ -39,12 +41,16 @@ const bridge: Bridge = {
   chooseDraftAvatar: () => ipcRenderer.invoke('chooseDraftAvatar'),
   create: (name, model, purpose, token) => ipcRenderer.invoke('create', name, model, purpose, token),
   settings: id => ipcRenderer.invoke('settings', id),
+  memoryHistory: id => ipcRenderer.invoke('memoryHistory', id),
   saveSetting: (id, field, previous, value) => ipcRenderer.invoke('saveSetting', id, field, previous, value),
   connections: id => ipcRenderer.invoke('connections', id),
   connect: (id, action) => ipcRenderer.invoke('connect', id, action),
   chooseWorkspace: () => ipcRenderer.invoke('chooseWorkspace'),
   workspaceSettings: id => ipcRenderer.invoke('workspaceSettings', id),
   changeWorkspace: (id, change) => ipcRenderer.invoke('changeWorkspace', id, change),
+  toolRules: id => ipcRenderer.invoke('toolRules', id),
+  changeToolRule: (id, rule, expected) => ipcRenderer.invoke('changeToolRule', id, rule, expected),
+  startTeam: plan => ipcRenderer.invoke('startTeam', plan),
   mcpSettings: id => ipcRenderer.invoke('mcpSettings', id),
   changeMcp: (id, change) => ipcRenderer.invoke('changeMcp', id, change),
   startup: enabled => ipcRenderer.invoke('startup', enabled),

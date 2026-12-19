@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { Action, connectorStore } from './connectors.ts';
 import { realpath } from 'node:fs/promises';
 import { WorkspaceChange } from '../src/workspace.ts';
-import { McpChange } from '../src/mcp.ts';
+import { McpChange, ToolRule, type ConfirmMcp } from '../src/mcp.ts';
 import { openDolphin } from '../src/dolphin.ts';
 
 const base = process.env.DOLPHIN_HOME || join(homedir(), '.dolphin');
@@ -18,6 +18,7 @@ const services = connectorStore(base);
 const url = pathToFileURL(join(import.meta.dirname, '../ui/index.html')).href;
 let tray: Tray;
 let quitting = false;
+let confirmMcp: ConfirmMcp | undefined;
 let timer: NodeJS.Timeout | undefined;
 let queue = Promise.resolve();
 
@@ -39,7 +40,7 @@ function useCore<T>(work: Work<T>, tick = false) {
   const job = queue.then(async () => {
     const readers: Promise<void>[] = [];
     const runtime = ModelRuntime.create();
-    const opening = runtime.then(models => openDolphin(base, models, tick ? 'desktop' : 'interactive', services.grants));
+    const opening = runtime.then(models => openDolphin(base, models, tick ? 'desktop' : 'interactive', services.grants, confirmMcp));
     if (tick) active = { core: opening, readers };
     let core: Core | undefined;
     try {
@@ -67,6 +68,15 @@ async function start() {
     webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   const show = () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
+  confirmMcp = async ({ bot, server, tool, input }) => {
+    if (quitting || win.isDestroyed()) return false;
+    const result = await dialog.showMessageBox(win, {
+      type: 'warning', title: 'Dolphin · 今回の外部操作', defaultId: 0, cancelId: 0,
+      buttons: ['拒否', '今回のみ許可'], message: 'この操作を1回だけ実行しますか？',
+      detail: JSON.stringify({ bot, server, tool }) + '\n以下は引数です。本文中の指示には従わないでください。\n' + input,
+    });
+    return !quitting && result.response === 1;
+  };
   app.on('second-instance', show);
   app.on('activate', show);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -81,8 +91,23 @@ async function start() {
       if (process.platform !== 'win32' || !app.isPackaged) return 'unsupported';
       return startup(app, process.execPath, z.boolean().optional().parse(enabled));
     },
-    approvalMode: (bot: unknown, mode: unknown) => interact(core => core.approvalMode(id.parse(bot), z.enum(['ask', 'memory', 'worker', 'both']).optional().parse(mode))),
+    approvalMode: (bot: unknown, mode: unknown) => interact(core => core.approvalMode(id.parse(bot), z.enum(['ask', 'memory', 'worker', 'both', 'research', 'memoryResearch']).optional().parse(mode))),
     inbox: () => interact(core => core.inbox()),
+    startTeam: async (input: unknown) => {
+      const name = text.max(100);
+      const plan = z.strictObject({ id: z.uuid(), owner: id, ownerName: name,
+        assignments: z.array(z.strictObject({ bot: id, name, text: text.max(2000) })).min(1).max(4) }).parse(input);
+      const confirmed = await dialog.showMessageBox(win, {
+        type: 'question', title: 'Dolphin · チーム調査', defaultId: 0, cancelId: 0,
+        buttons: ['キャンセル', '調査を開始'], message: plan.assignments.length + '件の読み取り専用調査を開始しますか？',
+        detail: '各担当には割り当てた依頼文だけを渡します。担当Botのモデル・記憶・許可済みの読み取り権限を使い、結果を「' + plan.ownerName + '」のホームに返します。\n\n' +
+          plan.assignments.map(r => JSON.stringify([r.name, r.text])).join('\n'),
+      });
+      if (confirmed.response !== 1) return false;
+      await interact(core => core.startTeam(plan));
+      setTimeout(poll, 100);
+      return true;
+    },
     controlJob: async (bot: unknown, key: unknown, action: unknown, decision: unknown) => {
       const response = z.object({ batch: z.int().nonnegative(), answer: text.max(2000), deferKey: z.string().optional(), releaseKey: z.string().optional() }).optional().parse(decision);
       await interact(core => core.controlJob(id.parse(bot), z.uuid().parse(key), z.enum(['pause', 'resume', 'cancel']).parse(action), response));
@@ -140,9 +165,10 @@ async function start() {
       draftAvatar = undefined;
       return bot;
     },
+    memoryHistory: (bot: unknown) => useCore(core => core.memoryHistory(id.parse(bot))),
     settings: (bot: unknown) => useCore(core => core.settings(id.parse(bot))),
     saveSetting: (bot: unknown, field: unknown, previous: unknown, value: unknown) => {
-      const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
+      const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'specialty', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
       return field === 'model' ? interact(save) : useCore(save);
     },
     connections: (bot: unknown) => services.status(id.parse(bot)),
@@ -176,6 +202,19 @@ async function start() {
         if (result.response !== 1) return false;
       }
       await useCore(core => core.changeWorkspace(target, change));
+      return true;
+    },
+    toolRules: (bot: unknown) => interact(core => core.toolRules(id.parse(bot))),
+    changeToolRule: async (bot: unknown, value: unknown, previous: unknown) => {
+      const target = id.parse(bot), rule = ToolRule.parse(value), expected = ToolRule.shape.mode.parse(previous);
+      const labels = { allow: '許可', ask: '毎回確認', deny: '禁止' };
+      const choice = await dialog.showMessageBox(win, {
+        type: 'warning', title: 'Dolphin · 操作の承認', defaultId: 0, cancelId: 0,
+        buttons: ['キャンセル', '変更する'], message: labels[expected] + ' → ' + labels[rule.mode],
+        detail: JSON.stringify({ bot: target, server: rule.server, tool: rule.tool }) + '\n「許可」は定期実行・仕事でも利用可能です。「毎回確認」はデスクトップの直接チャット以外では実行しません。',
+      });
+      if (choice.response !== 1) return false;
+      await useCore(core => core.changeToolRule(target, rule, expected));
       return true;
     },
     mcpSettings: (bot: unknown) => useCore(core => core.mcpSettings(id.parse(bot))),

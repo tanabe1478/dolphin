@@ -3,7 +3,7 @@ import type { ApprovalMode } from '../src/inbox.ts';
 import type { Items } from './Inbox.tsx';
 
 const api = window.dolphin;
-const modes = { ask: '毎回確認', memory: '記憶のみ自動', worker: '仕事のみ自動', both: '両方とも自動' } as const;
+const modes = { ask: '毎回確認', memory: '記憶のみ自動', research: '調査のみ自動', memoryResearch: '記憶と調査を自動', worker: '仕事のみ自動', both: '両方とも自動' } as const;
 
 export function ApprovalPicker({ bot }: { bot: string }) {
   const [mode, setMode] = useState<ApprovalMode>();
@@ -16,12 +16,13 @@ export function ApprovalPicker({ bot }: { bot: string }) {
     catch (e) { setError(String(e)); }
     finally { setSaving(false); }
   }
+  const research = mode === 'research' || mode === 'memoryResearch';
   return <div className="approval-mode">
     <label htmlFor="approval-mode">提案の承認</label>
     <select id="approval-mode" disabled={!mode || saving} value={mode ?? 'ask'} onChange={e => void change(e.target.value as ApprovalMode)}>
       {Object.entries(modes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>
-    {mode && mode !== 'ask' && <small role="status">この Bot の新しい提案に適用。{mode !== 'worker' && '記憶を自動保存。'}{mode !== 'memory' && '許可済みの外部操作を含む仕事を自動開始。'}</small>}
+    {mode && mode !== 'ask' && <small role="status">この Bot の新しい提案に適用。{(mode === 'memory' || mode === 'both' || mode === 'memoryResearch') && '記憶を自動保存。'}{research ? '必要に応じて読み取り専用の調査を自動開始。その他の仕事は確認します。' : mode !== 'memory' && '許可済みの外部操作を含む仕事を自動開始。'}</small>}
     {error && <span role="alert">{error}</span>}
   </div>;
 }
@@ -42,7 +43,7 @@ export function Approval({ item, count, refresh, existing }: { item: Items[numbe
   return <section className="approval" aria-label="承認待ち">
     <b role="status">{memory ? '長期記憶に追加しますか？' : 'この仕事を開始しますか？'}{count > 1 && `（ほか ${count - 1} 件）`}</b>
     <p>{item.text}</p>
-    <small>{item.delegateTo ? `「${item.delegateName}」に上の依頼を共有し、依頼先のモデル・記憶・MCP権限で実行します。結果はこの会話に戻ります。` : memory ? '今後の会話でモデルに送信されます。' : 'この Bot に許可済みの外部操作も実行できます。'}</small>
+    <small>{item.delegateTo ? `「${item.delegateName}」に上の依頼を共有し、依頼先のモデル・記憶・MCP権限で実行します。結果はこの会話に戻ります。` : item.research ? '読み取り専用の調査です。外部サービスやコマンドは使いません。' : memory ? '今後の会話でモデルに送信されます。' : 'この Bot に許可済みの外部操作も実行できます。'}</small>
     <div role="alert">{error}</div>
     {!!existing.length && <div>
       <b>未完了の仕事があります。同じ目的なら新規提案は却下し、「活動」で既存の仕事を確認してください。</b>

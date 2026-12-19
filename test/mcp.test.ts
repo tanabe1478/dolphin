@@ -90,3 +90,61 @@ test('failed MCP connections are evicted and a later discovery reconnects', asyn
     expect(attempts).toBe(2);
   } finally { await mcp.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('tool approvals apply per call and per bot, fail closed on timers, and survive restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dolphin-approval-mcp-'));
+  const models = createModels(), faux = fauxProvider();
+  models.setProvider(faux.provider);
+  const model = `${faux.getModel().provider}/${faux.getModel().id}`;
+  await writeFile(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { demo: {
+    command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp.mjs', import.meta.url))],
+    allow: { alpha: ['lookup'], beta: ['lookup'] },
+  } } }));
+  const decisions: string[] = [];
+  const open = () => openDolphin(dir, models, 'desktop', undefined, async request => {
+    decisions.push(request.input);
+    return decisions.length === 1;
+  });
+  const rule = { server: 'demo', tool: 'lookup' };
+  const results: string[] = [];
+  const call = (query: string) => fauxAssistantMessage([fauxToolCall('mcp_call', {
+    server: rule.server, name: rule.tool, arguments: { query },
+  })], { stopReason: 'toolUse' });
+  let app = await open();
+  try {
+    await app.create('alpha', model, 'one'); await app.create('beta', model, 'two');
+    await expect(app.changeToolRule('alpha', { ...rule, tool: 'other', mode: 'allow' }, 'allow')).rejects.toThrow('denied');
+    await app.changeToolRule('alpha', { ...rule, mode: 'ask' }, 'allow');
+    await expect(app.changeToolRule('alpha', { ...rule, mode: 'allow' }, 'allow')).rejects.toThrow('設定');
+    await app.close(); app = await open();
+    expect(await app.toolRules('alpha')).toEqual([{ ...rule, mode: 'ask' }]);
+    expect(await app.toolRules('beta')).toEqual([{ ...rule, mode: 'allow' }]);
+    faux.setResponses(['first', 'second', 'timer', 'denied', 'other'].flatMap(query => [call(query), request => {
+      results.push(JSON.stringify(request.messages.at(-1))); return fauxAssistantMessage('done');
+    }]));
+    await app.chat('alpha', 'first', 'one'); await app.chat('alpha', 'second', 'two');
+    await app.schedule('alpha', Date.now(), 'timer'); await app.tick();
+    await app.changeToolRule('alpha', { ...rule, mode: 'deny' }, 'ask');
+    expect(await app.mcpTools('alpha')).toEqual([]);
+    await app.chat('alpha', 'denied', 'three'); await app.chat('beta', 'other', 'four');
+    expect(decisions.map(s => JSON.parse(s).query)).toEqual(['first', 'second']);
+    expect(results[0]).toContain('found:first'); expect(results[1]).toContain('declined');
+    expect(results[2]).toContain('requires desktop chat approval');
+    expect(results[3]).toContain('MCP access denied'); expect(results[4]).toContain('found:other');
+  } finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
+}, 20000);
+
+test('a watch cannot run a tool requiring confirmation or a denied tool', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dolphin-watch-approval-'));
+  await writeFile(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { demo: {
+    command: 'never-run-this', allow: { alpha: ['lookup'] },
+  } } }));
+  const mcp = await loadMcp(dir);
+  try {
+    const rule = { server: 'demo', tool: 'lookup' };
+    await mcp.updateRule('alpha', { ...rule, mode: 'ask' }, 'allow');
+    await expect(mcp.probe('alpha', 'demo', 'lookup', {})).rejects.toThrow('MCP probe denied');
+    await mcp.updateRule('alpha', { ...rule, mode: 'deny' }, 'ask');
+    await expect(mcp.probe('alpha', 'demo', 'lookup', {})).rejects.toThrow('MCP probe denied');
+  } finally { await mcp.close(); await rm(dir, { recursive: true, force: true }); }
+});

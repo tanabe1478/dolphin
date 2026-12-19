@@ -6,7 +6,7 @@ import { Workspace } from './Workspace.tsx';
 const api = window.dolphin;
 type Settings = Awaited<ReturnType<Bridge['settings']>>;
 type Servers = Awaited<ReturnType<Bridge['mcpSettings']>>;
-const labels = { displayName: '表示名', model: 'モデル', soul: '人格 · SOUL.md', memory: '長期記憶 · MEMORY.md' };
+const labels = { specialty: '得意分野', displayName: '表示名', model: 'モデル', soul: '人格 · SOUL.md', memory: '長期記憶 · MEMORY.md' };
 
 export function ModelOptions({ models, unavailable = false }: { models: string[]; unavailable?: boolean }) {
   const groups = Map.groupBy(models, model => model.split('/')[0]);
@@ -67,6 +67,34 @@ export function ModelPicker({ bot, current, locked, refresh }: {
   </>;
 }
 
+function MemoryHistory({ bot, dirty, restore }: { bot: string; dirty: boolean; restore: (text: string) => void }) {
+  const [history, setHistory] = useState<Awaited<ReturnType<Bridge['memoryHistory']>>>();
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    api.memoryHistory(bot).then(items => { if (!stale) setHistory(items); }).catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [bot, open]);
+  const sources = { cli: 'CLI追加前', proposal: '提案の保存前', edit: '手動編集前' };
+  return <details onToggle={e => {
+    setOpen(e.currentTarget.open);
+    if (!e.currentTarget.open) { setHistory(undefined); setError(''); }
+  }}>
+    <summary>記憶の変更履歴（直近20件）</summary>
+    <p>削除した内容も履歴に残ります。下書きに戻した後、保存すると反映されます。</p>
+    {dirty && <p>編集中の内容を保存するか元に戻してください。</p>}
+    {error && <p role="alert">{error}</p>}
+    {history?.length === 0 && <p>まだ変更履歴はありません。</p>}
+    {history?.map((entry, index) => <details key={entry.at + ':' + index}>
+      <summary>{new Date(entry.at).toLocaleString()} · {sources[entry.source]}</summary>
+      <pre style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>{entry.text || '（空の記憶）'}</pre>
+      <button type="button" disabled={dirty} onClick={() => restore(entry.text)}>この版を下書きに戻す</button>
+    </details>)}
+  </details>;
+}
+
 export function BotSettings({ bot, avatar, models, refresh }: { bot: string; avatar?: string; models: string[]; refresh: () => void }) {
   const [saved, setSaved] = useState<Settings>();
   const [draft, setDraft] = useState<Settings>();
@@ -86,7 +114,7 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
     } catch (e) { setError(String(e)); }
     finally { setPending(false); }
   }
-  const profile = (['displayName', 'model', 'soul'] as const).filter(key => draft?.[key] !== saved?.[key]);
+  const profile = (['displayName', 'specialty', 'model', 'soul'] as const).filter(key => draft?.[key] !== saved?.[key]);
   async function save(fields: (keyof Settings)[]) {
     if (!saved || !draft || pending || !fields.length) return;
     setPending(true); setError(''); setStatus('');
@@ -99,7 +127,7 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
         setSaved(previous => previous && { ...previous, [field]: value });
         setDraft(previous => previous && { ...previous, [field]: value });
         applied.push(labels[field]);
-        if (field === 'model' || field === 'displayName') refresh();
+        if (field !== 'soul' && field !== 'memory') refresh();
       }
     } catch (e) { setError(String(e)); }
     finally {
@@ -124,6 +152,9 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
     {draft && <form method="post" onSubmit={e => { e.preventDefault(); void save(profile); }}>
       <label htmlFor="displayName">表示名</label>
       <input id="displayName" maxLength={100} required disabled={pending} value={draft.displayName} onChange={e => update('displayName', e.target.value)}/>
+      <label htmlFor="specialty">得意分野（チーム調査用）</label>
+      <input id="specialty" maxLength={200} placeholder="例：TypeScript、テスト、設計" disabled={pending} value={draft.specialty ?? ''} onChange={e => update('specialty', e.target.value)}/>
+      <small>カンマ区切りで入力。担当候補の推薦に使います。秘密情報は入力しないでください。</small>
       <label htmlFor="model">モデル</label>
       <select id="model" value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length} onChange={e => update('model', e.target.value)}>
         <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>
@@ -138,7 +169,9 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
         <label htmlFor="memory">{labels.memory}</label>
         <textarea id="memory" rows={5} disabled={pending} value={draft.memory} onChange={e => update('memory', e.target.value)}/>
         <button type="submit" disabled={pending || draft.memory === saved?.memory}>{labels.memory} を保存</button>
+        {saved && draft.memory !== saved.memory && <button type="button" className="secondary" disabled={pending} onClick={() => update('memory', saved.memory)}>編集を取り消す</button>}
       </form>
+      <MemoryHistory key={bot + ':' + String(pending)} bot={bot} dirty={pending || draft.memory !== saved?.memory} restore={text => update('memory', text)}/>
     </details>}
     </div>
     <Workspace key={bot} bot={bot}/>

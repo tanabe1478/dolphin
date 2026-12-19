@@ -643,3 +643,12 @@ details > summary:hover { color: var(--yellow) }
   .bubble, .work-card, .panel form, .services details { border: 1px solid CanvasText; box-shadow: none }
   button { border: 1px solid ButtonText }
 }
+.team-board, .team-task, .team-board label { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere }
+.team-board { margin-bottom: 18px }
+.team-board label, .team-task { margin-block: 10px }
+.team-task { padding-block: 10px; border-top: 1px solid var(--border) }
+.team-board :is(textarea, select) { width: 100%; min-width: 0 }
+.team-board button { justify-self: start }
+.team-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px }
+.team-metrics span { padding: 12px; color: var(--text-soft); background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm) }
+.team-metrics b { display: block; font-size: 1.4rem; color: var(--text); font-variant-numeric: tabular-nums }

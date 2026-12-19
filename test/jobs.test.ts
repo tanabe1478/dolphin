@@ -236,3 +236,34 @@ test('a due cron takes priority without losing the queued job; retries have a de
     expect((await app.inbox())[0]).toMatchObject({ id, phase: 'retry', batch: 1, due: now + 121000 });
   } finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test.each(['exhaust', 'disable', 'recover'])('only read-only connection holds retry after restart: %s', async scenario => {
+  const f = await setup();
+  let app = f.app;
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    await app.approvalMode('alpha', 'research');
+    const hold = update('blocked', 'offline', { waitReason: 'connection' });
+    f.faux.setResponses([tool('propose', { kind: 'worker', text: 'analysis', research: true }), reply('queued'), hold, reply('offline')]);
+    await app.chat('alpha', 'analyze', 'start');
+    await app.tick();
+    expect((await app.inbox())[0]).toMatchObject({ phase: 'retry', due: now + 60000, batch: 1 });
+    await app.close(); app = await openDolphin(f.dir, f.models, 'desktop');
+    if (scenario === 'disable') await app.approvalMode('alpha', 'ask');
+    await app.tick();
+    expect((await app.inbox())[0].batch).toBe(1);
+    clock.mockReturnValue(now += 60000);
+    f.faux.setResponses(scenario === 'recover' ? [update('completed', 'done'), reply('ok')] : [hold, reply('offline')]);
+    await app.tick();
+    if (scenario === 'disable') expect((await app.inbox())[0]).toMatchObject({ phase: 'blocked', batch: 1 });
+    if (scenario === 'recover') expect((await app.inbox())[0]).toMatchObject({ phase: 'completed', batch: 2 });
+    if (scenario === 'exhaust') {
+      expect((await app.inbox())[0]).toMatchObject({ phase: 'retry', batch: 2, due: now + 120000 });
+      clock.mockReturnValue(now += 120000);
+      f.faux.setResponses([hold, reply('offline')]);
+      await app.tick();
+      expect((await app.inbox())[0]).toMatchObject({ phase: 'blocked', waitReason: 'connection', batch: 3 });
+    }
+  } finally { await app.close(); await rm(f.dir, { recursive: true, force: true }); }
+});

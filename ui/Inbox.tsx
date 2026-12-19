@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { needsHelp, reason, tally, verified } from './work.ts';
-import { jobLabels } from './Jobs.tsx';
+import { Team } from './Team.tsx';
+import type { Specialist } from '../src/team.ts';
+import { jobLabel, jobLabels } from './Jobs.tsx';
 import type { Bridge } from '../desktop/preload.cts';
 
 const api = window.dolphin;
@@ -10,7 +12,8 @@ const labels: Record<string, string> = {
   ...jobLabels, done: '実行終了', unanswered: '応答なし', aborted: '中断',
 };
 
-export function Inbox({ items, runs, nameFor, open }: {
+export function Inbox({ items, runs, nameFor, open, bots, refresh }: {
+  bots: Specialist[]; refresh: () => void;
   open: (item: Items[number]) => void; nameFor: (id: string) => string;
   items: Items; runs: Awaited<ReturnType<Bridge['runs']>>;
 }) {
@@ -18,14 +21,15 @@ export function Inbox({ items, runs, nameFor, open }: {
   const decisions = items.filter(i => i.conversation && needsHelp(i));
   const history = [
     ...items.filter(i => i.status !== 'pending' && !i.mergedInto).map(i => ({ key: i.id, at: i.at, status: i.status, item: i,
-      title: `${nameFor(i.bot)} · ${i.kind === 'memory' ? '長期記憶' : 'Worker'}`, text: i.text, result: i.result })),
+      title: `${i.requestedBy ? nameFor(i.requestedBy) + ' → ' : ''}${nameFor(i.bot)} · ${i.teamId ? 'チーム調査' : i.kind === 'memory' ? '長期記憶' : 'Worker'}`, text: i.text, result: i.result })),
     ...runs.map(r => ({ key: String(r.submission), at: r.at, status: r.status ?? '', title: `${nameFor(r.bot)} · ${r.rule}`,
       text: '', result: r.text ?? String(r.reason ?? '') })),
   ].sort((a, b) => b.at - a.at);
   return <section className="panel inbox">
+    <Team items={items} bots={bots} open={open} refresh={refresh}/>
     {!!decisions.length && <h2>判断が必要</h2>}
     {decisions.map(i => <div className="decision" key={i.id}>
-      <div><span className="badge">要確認</span> <strong>{nameFor(i.bot)} · {i.text}</strong>
+      <div><span className="badge">{jobLabel(i)}</span> <strong>{nameFor(i.bot)} · {i.text}</strong>
         <p>{reason(i)} · {tally(i)}</p></div>
       <button type="button" aria-label={`${nameFor(i.bot)} · 判断が必要 · ${tally(i)}を確認する`} onClick={() => open(i)}>確認する</button>
     </div>)}
@@ -38,7 +42,7 @@ export function Inbox({ items, runs, nameFor, open }: {
     <h2>作業と自動実行</h2>
     {!history.length && <p>まだ履歴はありません。</p>}
     <ul className="history">{history.map(i => <li key={i.key} data-state={i.status}>
-      <span className="badge">{labels[i.status] ?? i.status}</span><strong>{i.title}</strong>
+      <span className="badge">{'item' in i && i.status === 'blocked' ? jobLabel(i.item) : labels[i.status] ?? i.status}</span><strong>{i.title}</strong>
       <small>{new Date(i.at).toLocaleString()}{i.text && ` · ${i.text}`}</small>
       {'item' in i && !!i.item.total && <><progress aria-label="確認済みの件数" max={i.item.total} value={verified(i.item)}/>
         <small>確認済み {tally(i.item)}</small></>}

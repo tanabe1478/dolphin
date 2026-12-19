@@ -8,15 +8,15 @@ export const jobLabels: Record<string, string> = {
   cancelled: 'キャンセル済み', failed: '失敗', blocked: '保留・要確認', retry: '再試行待ち',
   unverified: '終了・成果未確認', queued: '順番待ち',
 };
-const waits = { decision: '回答待ち', external: '外部待ち・手動再開', auth: '再ログインが必要', uncertain: '外部操作の照合が必要' };
-const label = (item: Work) => item.stop ? '停止処理中' : item.status === 'blocked' && item.waitReason ? waits[item.waitReason] : jobLabels[item.status] ?? item.status;
+const waits = { decision: '回答待ち', permission: '承認待ち', connection: '接続待ち・手動再開', external: '外部待ち・手動再開', auth: '再ログインが必要', uncertain: '外部操作の照合が必要' };
+export const jobLabel = (item: Work) => item.stop ? '停止処理中' : item.status === 'blocked' && item.waitReason ? waits[item.waitReason] : jobLabels[item.status] ?? item.status;
 const time = (at: number) => new Date(at).toLocaleString();
 
 export function JobCard({ item, open, avatar }: { item: Work; open: () => void; avatar?: React.ReactNode }) {
   const held = needsHelp(item);
   return <div className={`work-card${held ? ' attention' : ''}`}>
     <span className="work-title">{avatar}{item.text}</span>
-    <span role="status">{label(item)} · {tally(item)}確認済み</span>
+    <span role="status">{jobLabel(item)} · {tally(item)}確認済み</span>
     {item.total && <progress aria-label="確認済みの件数" max={item.total} value={verified(item)}/>}
     <span className="work-note">{held ? reason(item) : item.status === 'completed' ? item.result : item.note || `最終更新 ${time(item.updated ?? item.at)}`}</span>
     <button type="button" aria-label={`${held ? '確認する' : '詳細'}：${item.text.slice(0, 64)}`} onClick={open}>{held ? '確認する' : '詳細'} →</button>
@@ -61,7 +61,7 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
       return <li key={i.id} id={`work-${i.id}`}>
         {i.requestedBy && <small>依頼元：{bots.find(b => b.id === i.requestedBy)?.displayName}</small>}
         {needsHelp(i) && <p className="attention">{reason(i)}</p>}
-        <b>{label(i)}</b> · {time(i.at)} · 第 {i.batch ?? (i.submission ? 1 : 0)} 回
+        <b>{jobLabel(i)}</b>{i.research && ' · 読み取り専用の調査'} · {time(i.at)} · 第 {i.batch ?? (i.submission ? 1 : 0)} 回
         <details><summary>{i.text.slice(0, 64)}{i.text.length > 64 && '…'}</summary><p>{i.text}</p></details>
         {i.total && <progress aria-label="確認済みの件数" max={i.total} value={count}/>}
         <small>確認済み {count}{i.total ? ` / ${i.total}` : ''} 件 {i.due && ` · 次回予定 ${time(i.due)}`}</small>
@@ -76,6 +76,8 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
             {old.log?.map(l => <p key={l.batch}>{time(l.at)} · {l.note}</p>)}
           </details>)}
         </details>}
+        {i.status === 'blocked' && i.waitReason === 'connection' && <p>接続が復旧したら、直前の処理結果を照合して再開してください。</p>}
+        {i.status === 'blocked' && i.waitReason === 'permission' && <p>必要な許可を確認してください。再開しても権限は変わりません。</p>}
         {resumable && running && <small>別の仕事が実行中・待機中のため再開できません。</small>}
         {resumable && !running && !i.stop && <form key={batch} onSubmit={event => {
           event.preventDefault();

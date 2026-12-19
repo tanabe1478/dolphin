@@ -268,7 +268,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}/>
       <div className="compose-tools"><ModelPicker bot={bot.id} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
-        {!busy && !directJob && <ApprovalPicker bot={bot.id}/>}
+        {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
         {job && top === job && !target && !busy && !job.stop && <button className="guide-target" type="button" onClick={() => {
           setTarget(job.id); document.getElementById('message')?.focus();
         }}>仕事に指示</button>}

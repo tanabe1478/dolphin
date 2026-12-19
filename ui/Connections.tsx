@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Services } from './Services.tsx';
 import { ServerSettings } from './Settings.tsx';
+import type { ToolRule } from '../src/mcp.ts';
 import type { Bridge } from '../desktop/preload.cts';
 
 const api = window.dolphin;
@@ -37,6 +38,38 @@ export function Rules({ bot, revision }: { bot: string; revision: number }) {
   </section>;
 }
 
+function ToolApprovals({ bot }: { bot: string }) {
+  const [rules, setRules] = useState<ToolRule[]>([]);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function refresh() {
+    setBusy(true); setError('');
+    try { setRules(await api.toolRules(bot)); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  async function change(rule: ToolRule, mode: ToolRule['mode']) {
+    setBusy(true); setError('');
+    try {
+      if (await api.changeToolRule(bot, { ...rule, mode }, rule.mode)) setRules(await api.toolRules(bot));
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  return <details className="settings-card" onToggle={e => { if (e.currentTarget.open) void refresh(); }}>
+    <summary>操作ごとの承認（MCP）</summary>
+    <p>このBotの許可済みツールを制限します。「毎回確認」は直接チャットで1回ずつ許可します。定期実行・監視・仕事では実行しません。操作の引数が画面に表示されます。</p>
+    <label>ツールを絞り込む <input type="search" value={query} onChange={e => setQuery(e.target.value)}/></label>
+    <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>再読み込み</button>
+    {error && <p role="alert">{error}</p>}
+    <ul>{rules.filter(r => (r.server + ' / ' + r.tool).toLowerCase().includes(query.trim().toLowerCase())).map(r =>
+      <li key={JSON.stringify([r.server, r.tool])}><label>{r.server} / {r.tool} <select value={r.mode} disabled={busy}
+        onChange={e => void change(r, e.target.value as ToolRule['mode'])}>
+        <option value="allow">許可</option><option value="ask">毎回確認</option><option value="deny">禁止</option>
+      </select></label></li>)}</ul>
+  </details>;
+}
+
 export function Connections({ bot, nameFor }: { bot: string; nameFor: (id: string) => string }) {
   const [tools, setTools] = useState<Awaited<ReturnType<Bridge['mcpTools']>>>();
   const [error, setError] = useState('');
@@ -49,6 +82,7 @@ export function Connections({ bot, nameFor }: { bot: string; nameFor: (id: strin
   }
   return <section className="panel connections">
     <Services bot={bot} name={nameFor(bot)} changed={() => { setTools(undefined); setError(''); }}/>
+    <ToolApprovals bot={bot}/>
     <div className="columns">
     <section className="settings-card discovery">
     <h2>MCP ツール</h2>
