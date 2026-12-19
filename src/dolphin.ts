@@ -1,3 +1,4 @@
+import { visualInstructions } from './visual.ts';
 import { documentInstructions, instructions } from 'libre-intelligent-ui';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -59,6 +60,7 @@ const interactiveUI = [
   'Choose one format per interactive example. Put its fence at the start of a line. Keep labels in the user’s language. No host actions or resources are granted.',
   instructions(),
   documentInstructions(),
+  visualInstructions,
 ].join('\n\n');
 
 async function identity(dir: string) {

@@ -1,0 +1,30 @@
+.markdown .viz {
+  margin-block: 1rem; padding: clamp(12px, 3%, 22px); min-width: 0; overflow-wrap: anywhere;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-soft);
+  font-variant-numeric: tabular-nums;
+}
+.viz > strong { font-size: 1.1rem }
+.viz small { color: var(--text-soft) }
+.viz .viz-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 12px }
+.viz .viz-strip input { max-width: 100%; flex: 1; min-width: 8rem }
+.viz button { min-width: 0; max-width: 100%; padding: 6px 10px; font-size: .88rem; font-weight: 500; color: var(--text-soft); background: var(--surface-raised); border: 1px solid transparent; box-shadow: none; white-space: normal }
+.viz button:hover { border-color: var(--border-strong) }
+.viz button[aria-pressed=true] { color: var(--cyan); border-color: var(--cyan); background: #66d9ef10 }
+.viz .viz-value { font-size: 1.45rem; font-weight: 650; letter-spacing: -.02em }
+.viz-chart { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,235px),1fr)); align-items: center; gap: 16px }
+.viz-chart > div:first-child > svg { display: block; width: 100%; margin: 6px auto; cursor: pointer }
+.viz-chart .viz-ring { max-width: 190px }
+.viz-legend { display: grid; max-height: 17rem; overflow: auto; gap: 4px; padding: 3px }
+.viz .viz-legend button { display: grid; grid-template-columns: 10px minmax(0,1fr) auto; text-align: left; gap: 10px; align-items: center }
+.viz .viz-legend b { max-width: 10rem; font-size: .84rem }
+.viz :is(.viz-flow,.viz-timeline) details { background: var(--surface-raised); border-radius: var(--radius-sm); padding: 10px 14px; position: relative }
+.viz details summary { cursor: pointer; color: var(--cyan); font-weight: 600 }
+.viz details p { font-size: .9rem; white-space: pre-wrap; color: var(--text-soft); margin-bottom: 0 }
+.viz-flow details + details { margin-top: 28px }
+.viz-flow details + details::before { content: '↓'; position: absolute; inset: -28px 0 auto; text-align: center; color: var(--green) }
+.viz-timeline { border-left: 2px solid var(--border-strong); margin-left: 6px; padding-left: 18px }
+.viz-timeline details + details { margin-top: 8px }
+.viz-timeline details::before { content: ''; border-radius: 50%; position: absolute; left: -25px; top: 17px; background: var(--purple); width: 12px; height: 12px }
+.viz .table-scroll { max-height: 24rem }
+.viz th { position: sticky; top: 0; background: var(--surface) }
+.viz th button { color: var(--yellow) }

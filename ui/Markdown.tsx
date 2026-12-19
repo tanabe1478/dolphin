@@ -1,3 +1,5 @@
+import { readVisual } from '../src/visual.ts';
+import { VisualCard } from './Visual.tsx';
 import React from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -16,7 +18,12 @@ const components: Components = {
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     if (start !== undefined && end !== undefined && node?.position?.start.column === 1) {
-      const revision = readFence(markdown.slice(start, end), streaming, ['libre-md', 'libre-ui', 'dolphin-ui']);
+      const block = markdown.slice(start, end);
+      if (block.startsWith('```dolphin-viz')) {
+        const data = readVisual(block);
+        return data ? <VisualCard key={block} data={data}/> : <pre>{children}</pre>;
+      }
+      const revision = readFence(block, streaming, ['libre-md', 'libre-ui', 'dolphin-ui']);
       if (revision) return <LibreUI key={`${start}:${revision.format ?? 'app'}`} {...revision} locale="ja"/>;
     }
     return <pre>{children}</pre>;

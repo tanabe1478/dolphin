@@ -302,7 +302,13 @@ try {
         paused.status = 'completed';
       });
       const partial = [
-        '続きの返答', '', '```libre-md', '## 参加費',
+        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '可視化サンプル', views: [
+          { type: 'line', title: '推移', unit: '件', items: [['月曜', 2], ['火曜', 5]] },
+          { type: 'donut', title: '構成比', items: [['未処理', 1], ['処理済', 3]] },
+          { type: 'flow', title: '工程', items: [['入力', 'データ'], ['確認', '照合する']] },
+          { type: 'timeline', title: '経過', items: [['初日', '作業開始']] },
+          { type: 'table', title: '実績一覧', columns: ['対象', '金額'], rows: [['東京', 12], ['大阪', 3]] },
+        ] }), '```', '', '```libre-md', '## 参加費',
         '~~~ui-script', 'const [n,set]=useState(1);', '~~~',
         '<metric>合計 {n*500} 円</metric>',
         '<button key="add" onClick={()=>set(n+1)}>追加する</button>',
@@ -367,6 +373,22 @@ try {
     await page.locator('.liui').getByText('参加費', { exact: true }).waitFor();
     await page.getByText('合計 500 円').waitFor();
     await page.getByRole('progressbar', { name: '進捗' }).waitFor();
+    const viz = page.getByRole('region', { name: '可視化サンプル' });
+    await viz.getByRole('button', { name: /月曜/ }).click();
+    await viz.locator('.viz-value:visible').filter({ hasText: '2 件' }).waitFor();
+    await viz.getByRole('button', { name: '構成比' }).click();
+    await viz.getByRole('button', { name: /処理済/ }).click();
+    await viz.locator('.viz-ring text').filter({ hasText: '75.0%' }).waitFor();
+    await viz.getByRole('button', { name: '工程' }).click();
+    await viz.getByText('2. 確認').click();
+    await viz.getByText('照合する').waitFor();
+    await viz.getByRole('button', { name: '経過' }).click();
+    await viz.getByText('作業開始').waitFor();
+    await viz.getByRole('button', { name: '実績一覧' }).click();
+    await viz.getByRole('button', { name: /金額/ }).click();
+    assert.equal(await viz.locator('tbody td').first().innerText(), '大阪');
+    await viz.getByRole('searchbox').fill('東京');
+    assert.equal(await viz.locator('tbody tr').count(), 1);
     const add = page.getByRole('button', { name: '追加する' });
     await add.click();
     const original = await add.elementHandle();
@@ -374,7 +396,8 @@ try {
     await desktop.evaluate(({ ipcMain }) => ipcMain.emit('smoke-finish-answer'));
     await page.getByText('別のBotの応答').waitFor();
     await page.getByRole('heading', { name: '調査結果' }).waitFor();
-    assert.equal(await page.locator('.assistant table').count(), 1);
+    assert.equal(await page.locator('.assistant table:not(.viz table)').count(), 1);
+    assert.equal(await viz.getByRole('searchbox').inputValue(), '東京');
     assert.equal(await page.locator('.assistant code').getByText('backend_unavailable').count(), 1);
     await page.getByRole('button', { name: '送信 ↑' }).waitFor();
     // Both the original metric and the appended block must use the same state.
