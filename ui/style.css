@@ -432,12 +432,10 @@ b .avatar { margin-inline-end: .5rem }
 .operations summary, .trace summary { padding-block: .35rem }
 .operation { margin: .25rem 0; padding-inline-start: .9rem; border-inline-start: 2px solid var(--purple) }
 .operation.error summary { color: var(--danger) }
-.operation button { font: 600 12px var(--font-ui); min-height: 32px; padding: 5px 10px }
 .operation small { font: 12px/1.5 var(--font-ui); margin-block: 6px }
 .operation pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; padding: 10px; background: var(--canvas-deep); color: var(--text); border-radius: var(--radius-sm); font: 13px/1.55 var(--font-mono) }
 .operation.error pre:last-child { border-inline-start: 2px solid var(--danger) }
 .operation.running summary { color: var(--green); font-weight: 700 }
-.operation p { margin: .25rem 0 .6rem; color: var(--text-soft); white-space: pre-wrap; font: .85rem/1.6 var(--font-mono) }
 .conversation > .tools { margin-inline-start: 3.45rem; color: var(--muted); font: 12px/1.6 var(--font-mono) }
 .operations { max-width: 480px; padding: 9px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm) }
 .operations[open] { max-width: none }

@@ -261,9 +261,13 @@ try {
       const model = { provider: 'openai-codex', modelId: 'gpt-5.6-sol' };
       const bots = [{ ...model, id, displayName: 'あおい さん' }, { ...model, id: 'second', displayName: 'もう一人', avatar }];
       ipcMain.removeHandler('operationDetail');
+      globalThis.smokeDetailRequests = [];
       ipcMain.handle('operationDetail', (_, bot, operation, source) => {
-        if (bot !== id || operation !== 'tool' || source.thread || source.job) throw new Error('wrong operation');
-        return { input: 'example command', output: 'one\ntwo\nthree' };
+        globalThis.smokeDetailRequests.push(operation);
+        if (bot !== id || source.thread || source.job) throw new Error('wrong operation');
+        if (operation === 'failed') return { input: 'failed command', output: 'sample error' };
+        if (operation === 'tool') return { input: 'example command', output: 'one\ntwo\nthree' };
+        throw new Error('unknown operation');
       });
       ipcMain.removeHandler('approvalMode');
       ipcMain.handle('approvalMode', () => 'ask');
@@ -293,20 +297,30 @@ try {
       });
       ipcMain.handle('stopChat', () => release('停止'));
       ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
-        { id: '1', role: 'tools', calls: [{ id: 'tool', state: 'ok', name: 'lookup', input: 'query: •••', ms: 150, result: '3 件' }] },
+        { id: '1', role: 'tools', calls: [
+          { id: 'tool', state: 'ok', name: 'bash', input: 'command: •••', ms: 150, result: '応答 13 文字' },
+          { id: 'failed', state: 'error', name: 'bash', input: 'command: •••', result: 'エラー' },
+        ] },
         { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
       ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: partial + '\n---\n<text>参加者 {n} 人</text>\n```' }] : [] }));
     }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByRole('button', { name: /あおい さん/ }).click();
-    await page.locator('.operations > summary').click();
-    await page.locator('.operation > summary').click();
-    await page.getByText('結果：3 件').waitFor();
-    await page.getByRole('button', { name: '詳細を表示' }).click();
+    const success = page.locator('.operation.ok > summary');
+    const failure = page.locator('.operation.error > summary');
+    await failure.waitFor();
+    assert.equal(await page.locator('.operation[open]').count(), 0);
+    assert.deepEqual(await desktop.evaluate(() => globalThis.smokeDetailRequests), []);
+    await success.click();
     await page.getByText('example command').waitFor();
     assert.equal(await page.locator('.operation pre').last().textContent(), 'one\ntwo\nthree');
-    await page.locator('.operation > summary').click();
+    assert.deepEqual(await desktop.evaluate(() => globalThis.smokeDetailRequests), ['tool']);
+    await success.click();
     await page.getByText('example command').waitFor({ state: 'detached' });
+    await failure.press('Enter');
+    await page.getByText('sample error').waitFor();
+    await page.locator('.operations > summary').click();
+    await page.getByText('sample error').waitFor({ state: 'detached' });
     await desktop.evaluate(({ ipcMain }, bot) => {
       ipcMain.removeHandler('handoff');
       ipcMain.handle('handoff', (_, source, job, recipient, batch) => {

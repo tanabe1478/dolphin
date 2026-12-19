@@ -36,32 +36,28 @@ const marks = { ok: '✓ 成功', running: '● 実行中', error: '× エラー
 type OperationSource = { bot: string; source: Parameters<Bridge['operationDetail']>[2] };
 function OperationBody({ bot, source, call }: OperationSource & { call: Operation }) {
   const [detail, setDetail] = useState<Awaited<ReturnType<Bridge['operationDetail']>>>();
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  async function toggle() {
-    if (detail) { setDetail(undefined); return; }
-    setLoading(true); setError('');
-    try { setDetail(await api.operationDetail(bot, call.id, source)); }
-    catch (e) { setError(String(e)); }
-    finally { setLoading(false); }
-  }
+  // Polling rebuilds source objects; only refetch when the actual operation changes.
+  const { job, batch } = 'job' in source ? source : { job: undefined, batch: undefined };
+  const thread = 'thread' in source ? source.thread : undefined;
+  useEffect(() => {
+    let stale = false;
+    api.operationDetail(bot, call.id, job === undefined ? { thread } : { job, batch })
+      .then(value => { if (!stale) setDetail(value); })
+      .catch(e => { if (!stale) setError(String(e)); });
+    return () => { stale = true; };
+  }, [bot, call.id, job, batch, thread]);
+  if (error) return <div role="alert">{error}</div>;
+  if (!detail) return <small role="status">読み込み中…</small>;
   return <>
-    {!detail && <><p>入力（要約）<br/>{call.input}</p>{call.result && <p>結果：{call.result}</p>}</>}
-    <button type="button" className="secondary" disabled={loading} aria-expanded={!!detail} onClick={toggle}>
-      {loading ? '読み込み中…' : detail ? '詳細を隠す' : '詳細を表示'}
-    </button>
-    {!detail && <small>入力・出力には機密情報が含まれる場合があります。</small>}
-    {error && <div role="alert">{error}</div>}
-    {detail && <>
-      <small>{call.name === 'bash' && !call.server ? 'コマンド・引数' : '入力'}</small><pre>{detail.input}</pre>
-      <small>{call.state === 'error' ? 'エラー出力' : '出力'}</small>
-      <pre>{detail.output === undefined ? '結果はまだ記録されていません。' : detail.output || '（出力なし）'}</pre>
-    </>}
+    <small>{call.name === 'bash' && !call.server ? 'コマンド・引数' : '入力'}</small><pre>{detail.input}</pre>
+    <small>{call.state === 'error' ? 'エラー出力' : '出力'}</small>
+    <pre>{detail.output === undefined ? '結果はまだ記録されていません。' : detail.output || '（出力なし）'}</pre>
   </>;
 }
 function OperationRow({ call, bot, source, expanded }: OperationSource & { call: Operation; expanded: boolean }) {
-  const [open, setOpen] = useState(call.state === 'error');
-  useEffect(() => { if (call.state === 'error') setOpen(true); }, [call.state]);
+  // Even a failed command can contain secrets. Only the user opens its body.
+  const [open, setOpen] = useState(false);
   return <details className={`operation ${call.state}`} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{marks[call.state]}　{call.server && `${call.server} / `}{call.name}{call.ms !== undefined && ` · ${(call.ms / 1000).toFixed(2)} 秒`}</summary>
     {expanded && open && <OperationBody key={call.state} bot={bot} source={source} call={call}/>}
