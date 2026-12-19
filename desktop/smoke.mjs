@@ -43,6 +43,8 @@ try {
     const switcher = page.locator('.model-trigger');
     await switcher.click();
     const findModel = page.getByRole('searchbox', { name: 'モデルを検索' });
+    // The popover's toggle effect resets the search before loading the options.
+    await page.getByRole('button', { name: choices[1], exact: true }).waitFor();
     await findModel.fill('missing-model-xyz');
     await page.getByText('一致するモデルはありません。').waitFor();
     await findModel.fill(choices[1]);
@@ -275,6 +277,7 @@ try {
         '~~~ui-script', 'const [n,set]=useState(1);', '~~~',
         '<metric>合計 {n*500} 円</metric>',
         '<button key="add" onClick={()=>set(n+1)}>追加する</button>',
+        '<progress value={n} max={10}/>',
       ].join('\n');
       ipcMain.handle('chat', async (event, target, message, request) => {
         if (target === id && message === '時間のかかる作業') return delayed;
@@ -319,7 +322,10 @@ try {
     // Interact before the later document blocks and closing fence arrive.
     await page.locator('.liui').getByText('参加費', { exact: true }).waitFor();
     await page.getByText('合計 500 円').waitFor();
-    await page.getByRole('button', { name: '追加する' }).click();
+    await page.getByRole('progressbar', { name: '進捗' }).waitFor();
+    const add = page.getByRole('button', { name: '追加する' });
+    await add.click();
+    const original = await add.elementHandle();
     await page.getByText('合計 1000 円').waitFor();
     await desktop.evaluate(({ ipcMain }) => ipcMain.emit('smoke-finish-answer'));
     await page.getByText('別のBotの応答').waitFor();
@@ -330,8 +336,11 @@ try {
     // Both the original metric and the appended block must use the same state.
     await page.getByText('合計 1000 円').waitFor();
     await page.getByText('参加者 2 人').waitFor();
+    assert.ok(await original.evaluate(el => el.isConnected && el === document.activeElement));
+    await page.keyboard.press('Enter');
+    await page.getByText('参加者 3 人').waitFor();
     await page.getByRole('button', { name: '停止してリセット' }).click();
-    await page.getByText('合計 1000 円').waitFor({ state: 'detached' });
+    await page.getByText('参加者 3 人').waitFor({ state: 'detached' });
     await page.locator('.liui').getByRole('button', { name: '再開' }).click();
     await page.getByText('合計 500 円').waitFor();
     assert.equal(await page.locator('.assistant img.avatar').count(), 2);

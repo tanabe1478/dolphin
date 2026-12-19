@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
 import type { Operation } from '../src/activity.ts';
 import type { Progress } from '../src/dolphin.ts';
@@ -8,7 +8,7 @@ import { ModelPicker } from './Settings.tsx';
 import { Rules } from './Connections.tsx';
 import { activeWork, byPriority, headline } from './work.ts';
 import { Approval, ApprovalPicker } from './Approval.tsx';
-import { MarkdownText, type LiveFrames } from './Markdown.tsx';
+import { MarkdownText } from './Markdown.tsx';
 
 const api = window.dolphin;
 type Bot = Awaited<ReturnType<Bridge['list']>>[number];
@@ -80,17 +80,26 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
   const [target, setTarget] = useState('');
   const log = useRef<HTMLOListElement>(null);
   const follow = useRef(true);
-  // The live reply and its saved timeline row have different React parents.
-  // Only hand frames to a newly arrived assistant row extending this very reply.
-  const [handoff, setHandoff] = useState<{ prefix: string; existing: Set<string>; frames: LiveFrames } | null>(null);
-  const partial = progress?.text || feed?.partial || '';
-  useEffect(() => {
+  // Keep the same keyed Message (and its DOM and Worker) when the timeline catches up.
+  const [handoff, setHandoff] = useState<{ key: string; prefix: string; existing: Set<string> } | null>(null);
+  const [replyKeys, setReplyKeys] = useState(() => new Map<string, string>());
+  const [settling, setSettling] = useState(false);
+  const partial = progress?.text || (settling ? handoff?.prefix : feed?.partial) || '';
+  const saved = handoff && feed?.rows.find(r => r.role === 'assistant' && !handoff.existing.has(r.id) && r.text.startsWith(handoff.prefix));
+  useLayoutEffect(() => {
     if (!visible) { setHandoff(null); return; }
-    if (!partial) return;
-    setHandoff(old => old && partial.startsWith(old.prefix)
-      ? old.prefix === partial ? old : { ...old, prefix: partial }
-      : { prefix: partial, existing: new Set(feed?.rows.map(r => r.id)), frames: new Map() });
-  }, [visible, partial, feed]);
+    if (saved && handoff && !replyKeys.has(saved.id)) {
+      // Preserve the identity of earlier replies on the next send, but bound the map to the timeline.
+      const ids = new Set(feed?.rows.map(r => r.id));
+      const next = new Map([...replyKeys].filter(([id]) => ids.has(id)));
+      next.set(saved.id, handoff.key);
+      setReplyKeys(next);
+    }
+    if (!partial || partial === handoff?.prefix) return;
+    setHandoff(handoff && partial.startsWith(handoff.prefix)
+      ? { ...handoff, prefix: partial }
+      : { key: crypto.randomUUID(), prefix: partial, existing: new Set(feed?.rows.map(r => r.id)) });
+  }, [visible, partial, feed, handoff, saved, replyKeys]);
   const [focusWork, setFocusWork] = useState('');
   useEffect(() => {
     if (visible && activity && focusWork) {
@@ -111,7 +120,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
   const owner = bots.find(b => b.id === top?.bot);
   const latest = new Map(feed?.rows.filter(r => r.job).map(r => [r.job, r.id]));
   useEffect(() => {
-    if (!visible) { follow.current = true; if (!pending) setFeed(undefined); return; }
+    if (!visible) { follow.current = true; setSettling(false); if (!pending) setFeed(undefined); return; }
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
@@ -119,13 +128,14 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         const next = await api.timeline(bot.id, thread?.key);
         if (stale) return;
         setFeed(next);
+        setSettling(false);
         if (job && activity && job.status === 'running') {
           const calls = await api.jobTrace(bot.id, job.id);
           if (!stale) setTrace(calls);
         }
         if (!stale && next.waiting && !approval) timer = setTimeout(refresh, 1200);
         else if (!stale && (pending || (next.running && !next.waiting) || job)) timer = setTimeout(read, 1400);
-      } catch (e) { if (!stale) setError(String(e)); }
+      } catch (e) { if (!stale) { setSettling(false); setError(String(e)); } }
     }
     void read();
     return () => { stale = true; clearTimeout(timer); };
@@ -179,17 +189,26 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         edit(old => old || text); setError('応答がすでに終了したため、追加指示は送信されませんでした。');
       } else setError(String(e));
     }
-    finally { setPending(n => n - 1); setProgress(undefined); setNotice(''); refresh(); }
+    finally {
+      // The final timeline read is asynchronous. Do not unmount the preview in the gap.
+      setSettling(true); setPending(n => n - 1); setProgress(undefined); setNotice(''); refresh();
+    }
   }
-  const saved = handoff && feed?.rows.find(r => r.role === 'assistant' && !handoff.existing.has(r.id) && r.text.startsWith(handoff.prefix));
   const waiting = progress?.retryAt ?? feed?.retryAt;
   const liveCall = feed?.rows.at(-1)?.calls?.find(c => c.state === 'running');
+  const history = feed?.rows ?? [];
+  // A completed tool preamble can enter history while the same turn is still generating.
+  const rows = busy || (settling && partial && !saved) ? [...history, null] : history;
   return <div className="desk"><div className="thread">
     <ol className="conversation" ref={log} aria-label="会話履歴" onScroll={e => {
       const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
     }}>
-      {!feed?.rows.length && !busy && <li>まずは {bot.displayName} に話しかけてみましょう。</li>}
-      {feed?.rows.map(m => {
+      {!rows.length && <li>まずは {bot.displayName} に話しかけてみましょう。</li>}
+      {rows.map(m => {
+        if (!m) return <Message key={saved ? 'pending' : handoff?.key ?? 'pending'} bot={bot}>
+          {partial && !saved && <MarkdownText streaming>{partial}</MarkdownText>}
+          {busy && <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small>}
+        </Message>;
         if (m.job) {
           if (items.some(i => i.id === m.job && i.mergedInto)) return null;
           const delegated = outgoing.find(i => i.id === m.job);
@@ -204,14 +223,11 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         }
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
-        return <Message key={m.id} bot={m.role === 'user' ? undefined : bot} at={m.at}>
-          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText frames={saved === m ? handoff?.frames : undefined}>{m.text}</MarkdownText>}
+        return <Message key={replyKeys.get(m.id) ?? (saved === m ? handoff?.key : m.id)} bot={m.role === 'user' ? undefined : bot} at={m.at}>
+          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText>{m.text}</MarkdownText>}
           {m.job && m.batch && <BatchTrace bot={bot.id} job={m.job} batch={m.batch}/>}
         </Message>;
       })}
-      {busy && <Message bot={bot}>
-        {partial && !saved && <MarkdownText streaming frames={handoff?.frames}>{partial}</MarkdownText>}
-        <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small></Message>}
       {feed?.pending?.map(i => <Message key={i.id}><small>{i.mode === 'steer' ? '追加指示 · 反映待ち' : '次の応答待ち'}</small><p>{i.text}</p></Message>)}
       {!!choice.length && <li>どの仕事を再開しますか？（再承認は不要です）
         {jobs.filter(i => choice.includes(i.id)).map(i => <p key={i.id}><button disabled={changing} type="button" onClick={() => void change(i.id, 'resume')}>{new Date(i.at).toLocaleString()} · {i.text.slice(0, 100)} を再開</button></p>)}

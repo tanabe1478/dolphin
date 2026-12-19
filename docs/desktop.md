@@ -60,7 +60,7 @@ function App() {
 ```
 ````
 
-[Libre Intelligent UI](https://github.com/tanabe1478/libre-intelligent-ui) の専用 Worker 内で JSX を段階的に変換し、QuickJS（Wasm）が同期関数 `App()` とイベント処理を実行します。旧 `dolphin-ui` ブロックも表示できます。`grid`、`card`、`metric`、`caption`、`table`、`bars`、`select` も利用できます。`useState` は毎回同じ順序で呼びます。`box`（縦）・`row`（横）内に `title`、`text`、`badge`、`button`、`slider`、`checkbox`（`checked` と `onChange(boolean)`）、`progress`（`value` と `max`）を配置できます。ラベルはプレーンテキストです。React や任意の HTML、外部モジュールは利用できません。
+[Libre Intelligent UI](https://github.com/tanabe1478/libre-intelligent-ui) の専用 Worker 内で JSX を段階的に変換し、QuickJS（Wasm）が同期関数 `App()` とイベント処理を実行します。旧 `dolphin-ui` ブロックも表示できます。`grid`、`card`、`metric`、`caption`、`table`、`bars`、`select` も利用できます。`useState` は毎回同じ順序で呼びます。`box`（縦）・`row`（横）内に `title`、`text`、`badge`、`button`、`slider`、`checkbox`（`checked` と `onChange(boolean)`）、`progress`（`value` と `max`）を配置できます。ラベルは `<progress value={2} max={3}>完了率</progress>` のようにタグの間に書きます。過去の回答で `progress`、`bars`、`table` のラベルだけが抜けている場合は、既定の見出しを補って表示します。操作ボタンの意味や不正な値は推測しません。React や任意の HTML、外部モジュールは利用できません。
 
 生成コードには DOM、通信、Node.js、Electron IPC、MCP を公開しません。表示データは JSON として検証し、許可した部品と値だけをアプリ側で描画します。上限はコード16,000文字、同時4件、QuickJS のヒープ8 MiB/件、表示160要素。処理時間を監視し、応答しない Worker は終了します。
 
