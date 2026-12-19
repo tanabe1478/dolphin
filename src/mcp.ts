@@ -101,8 +101,15 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
     const key = JSON.stringify([bot, server.name]);
     let client = clients.get(key);
     if (!client) {
-      client = server.connect();
-      clients.set(key, client);
+      const pending = server.connect();
+      clients.set(key, pending);
+      const evict = () => { if (clients.get(key) === pending) clients.delete(key); };
+      // Only subsequent requests reconnect. Never replay a possibly accepted call.
+      void pending.then(connected => {
+        const previous = connected.onclose;
+        connected.onclose = () => { evict(); previous?.call(connected); };
+      }, evict);
+      client = pending;
     }
     return client;
   }
@@ -121,6 +128,7 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
           if (!tools.includes(tool.name) || (filter.name && filter.name !== tool.name)) continue;
           if (query && !`${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(query)) continue;
           if (forWatch && (tool.annotations?.readOnlyHint === false || tool.annotations?.destructiveHint === true)) continue;
+          if (forWatch && name === 'aria' && tool.name === 'aria_favorites_list' && tool.annotations?.readOnlyHint !== true) continue;
           result.push({ server: name, name: tool.name, description: tool.description, inputSchema: tool.inputSchema });
         }
         cursor = response.nextCursor;
@@ -134,7 +142,10 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
     if (!bot || !grant) throw new Error('MCP access denied');
     const input = z.record(z.string(), z.unknown()).parse(args);
     const client = await clientFor(bot, grant);
-    return client.callTool({ name, arguments: input }, undefined, { ...options, signal });
+    // Allow long Aria operations to finish their 90s HTTP deadline. Keep short reads bounded.
+    const timeout = server === 'aria' && !['aria_status', 'aria_favorites_list', 'aria_favorites_show'].includes(name)
+      ? 95000 : options.timeout;
+    return client.callTool({ name, arguments: input }, undefined, { timeout, signal });
   }
   const tools = [
     defineTool({
@@ -168,9 +179,23 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
     async probe(bot: string, server: string, name: string, args: unknown) {
       if (!permitted(bot).some(s => s.name === server && s.watch.includes(name))) throw new Error('MCP probe denied');
       // Never poll a tool that explicitly advertises writes, even if allowed for chat.
-      if (!(await list(bot, undefined, { server, name }, true)).length) throw new Error('MCP probe denied');
+      const [tool] = await list(bot, undefined, { server, name }, true);
+      if (!tool) throw new Error('MCP probe denied');
       const reply = await call(bot, server, name, args);
-      if (reply.isError) throw new Error('MCP probe failed');
+      if (reply.isError) {
+        if (server === 'aria' && name === 'aria_favorites_list') {
+          // stderr from the subprocess is ignored. Retain only a known category, never payloads.
+          const first = Array.isArray(reply.content) ? reply.content[0] : undefined;
+          let code: unknown;
+          if (first?.type === 'text' && typeof first.text === 'string' && first.text.length <= 2048) {
+            try { code = JSON.parse(first.text)?.code; } catch { /* unstructured MCP error */ }
+          }
+          const known = ['backend_dns', 'backend_refused', 'backend_reset', 'backend_unreachable',
+            'backend_timeout', 'backend_cancelled', 'backend_tls', 'backend_http_error', 'invalid_backend_response'];
+          console.warn('[aria] readiness:', typeof code === 'string' && known.includes(code) ? code : 'probe_failed');
+        }
+        throw new Error('MCP probe failed');
+      }
       return reply.structuredContent ?? reply.content;
     },
     bind(bot: string, home: ConversationId) {

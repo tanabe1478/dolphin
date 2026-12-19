@@ -141,3 +141,28 @@ test('signed webhook rejects forgery, stale messages and repeated delivery acros
     expect(reply).toHaveBeenCalledTimes(1);
   } finally { server.close(); await rm(base, { recursive: true, force: true }); }
 });
+
+test.each([true, false])('Aria readiness retries across restarts and admits once (recovered: %s)', async recovered => {
+  const { base, tick, write, reply } = await fixture();
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.parse('2030-01-01T08:58:30+09:00');
+  try {
+    clock.mockReturnValue(start);
+    await write('mcp.json', { mcpServers: { aria: { command: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/mcp.mjs', import.meta.url))], allow: { demo: ['aria_favorites_list'] } } } });
+    await write('automations.json', [{ type: 'cron', id: 'aria-to-linear', bot: 'demo', prompt: 'sync', cron: '0 9 * * *', timezone: 'Asia/Tokyo' }]);
+    await tick();
+    let now = start + 3600000;
+    for (const wait of recovered ? [30000, 120000] : [30000, 120000, 300000, 900000]) {
+      clock.mockReturnValue(now);
+      expect(await tick()).toMatchObject({ at: now + wait });
+      expect(reply).not.toHaveBeenCalled();
+      now += wait;
+    }
+    if (recovered) await write('ready.txt', 'online');
+    clock.mockReturnValue(now);
+    await tick();
+    await tick();
+    expect(reply).toHaveBeenCalledTimes(1);
+  } finally { clock.mockRestore(); await rm(base, { recursive: true, force: true }); }
+}, 30000);

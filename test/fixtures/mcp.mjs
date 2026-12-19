@@ -15,4 +15,7 @@ server.registerTool('disconnect', { annotations: { readOnlyHint: false } }, asyn
   await appendFile('calls.txt', 'accepted\n');
   process.exit(1); // Lost reply after the service accepted the operation.
 });
+server.registerTool("aria_favorites_list", { annotations: { readOnlyHint: true } }, async () => ({
+  content: [{ type: "text", text: await readFile("ready.txt", "utf8") }],
+}));
 await server.connect(new StdioServerTransport());

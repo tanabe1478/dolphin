@@ -75,3 +75,18 @@ test('chat permission does not let a watch invoke an advertised mutation', async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('failed MCP connections are evicted and a later discovery reconnects', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dolphin-reconnect-'));
+  let attempts = 0;
+  const mcp = await loadMcp(dir, () => [{ name: 'demo', tools: ['lookup'], watch: [], connect: async () => {
+    attempts++;
+    throw new Error('offline');
+  } }]);
+  try {
+    await Promise.all([1, 2].map(() => expect(mcp.list('alpha')).rejects.toThrow('offline')));
+    expect(attempts).toBe(1);
+    await expect(mcp.list('alpha')).rejects.toThrow('offline');
+    expect(attempts).toBe(2);
+  } finally { await mcp.close(); await rm(dir, { recursive: true, force: true }); }
+});

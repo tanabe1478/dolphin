@@ -23,7 +23,8 @@ const rules = z.array(z.discriminatedUnion('type', [
   z.strictObject({ ...common, type: z.literal('webhook') }),
 ]));
 type Rule = z.infer<typeof rules>[number];
-type Cursor = { key: string; next: number; digest?: string };
+type Cursor = { key: string; next: number; digest?: string; readiness?: { due: number; failures: number } };
+const readinessDelays = [30000, 120000, 300000, 900000];
 type Run = { rule: string; bot: string; at: number; submission: SubmissionId };
 export const AutomationState = defineDoc<{ cursors: Cursor[]; runs: Run[] }>({
   kind: 'dolphin.automation', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
@@ -182,7 +183,7 @@ export function automations(base: string, root: Conversation, homeOf: (bot: stri
       const now = Date.now();
       const cursors = await root.commit(async tx => {
         const state = await tx.doc(AutomationState, root.id);
-        return state.cursors.map(c => ({ ...c }));
+        return state.cursors.map(c => ({ ...c, readiness: c.readiness ? { ...c.readiness } : undefined }));
       }, ctx);
       const keys = new Set<string>();
       let next = Infinity;
@@ -195,7 +196,32 @@ export function automations(base: string, root: Conversation, homeOf: (bot: stri
           const prior = cursors.find(c => c.key === key);
           if (prior && prior.next > now) { next = Math.min(next, prior.next); continue; }
           if (prior && await root.commit(tx => workerBusy(tx, rule.bot), ctx)) { next = Math.min(next, now + 2000); continue; }
-          const cursor: Cursor = { key, next: nextTime(rule, now) };
+          // Check only the approved read endpoint before admission, including after sleep.
+          // Preserve the original request ID across restarts. After the last delay let
+          // the normal turn report any remaining outage instead of silently skipping it.
+          if (prior && rule.type === 'cron' && rule.id === 'aria-to-linear' &&
+              allowed(rule.bot, 'aria', 'aria_favorites_list')) {
+            const failures = prior.readiness?.failures ?? 0;
+            const wait = readinessDelays[failures];
+            if (wait !== undefined) {
+              try {
+                await probe(rule.bot, 'aria', 'aria_favorites_list', { kind: 'all', state: 'all', limit: 1 });
+              } catch {
+                const retryAt = Date.now() + wait;
+                await root.commit(async tx => {
+                  const state = await tx.doc(AutomationState, root.id);
+                  const current = state.cursors.find(c => c.key === key);
+                  if (current && current.next === prior.next) {
+                    current.readiness = { due: prior.readiness?.due ?? prior.next, failures: failures + 1 };
+                    current.next = retryAt;
+                  }
+                }, ctx);
+                next = Math.min(next, retryAt);
+                continue;
+              }
+            }
+          }
+          const cursor: Cursor = { key, next: nextTime(rule, Date.now()) };
           let fire = Boolean(prior);
           if (rule.type === 'watch') {
             cursor.digest = select(await probe(rule.bot, rule.server, rule.tool, rule.args), rule.path);
@@ -204,7 +230,7 @@ export function automations(base: string, root: Conversation, homeOf: (bot: stri
           // The cursor advances only together with admission. Collapse missed intervals into one run.
           await root.commit(async tx => {
             const state = await tx.doc(AutomationState, root.id);
-            if (fire && prior) await admit(tx, rule, home, `${key}:${prior.next}`);
+            if (fire && prior) await admit(tx, rule, home, `${key}:${prior.readiness?.due ?? prior.next}`);
             state.cursors = state.cursors.filter(c => c.key !== key);
             state.cursors.push(cursor);
           }, ctx);
