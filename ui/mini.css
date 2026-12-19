@@ -1,0 +1,14 @@
+.mini-library { width: min(900px,92vw); max-height: 84vh; overflow: auto; color: var(--text); background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px }
+.mini-library::backdrop { background: #000a }
+.mini-library select { margin-top: 12px }
+.mini { container-type: inline-size }
+.mini-grid, .mini-inputs { display: grid; gap: 10px; margin-top: 12px }
+.mini-inputs { grid-template-columns: repeat(auto-fit,minmax(min(195px,100%),1fr)); font-size: .9rem }
+.mini input[type=range] { padding: 0; display: block; width: 100%; min-width: 0; cursor: pointer }
+.mini .viz-strip input[type=range] { flex: 1 1 110px }
+.mini-grid > div { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); min-width: 0 }
+.mini-grid [data-wide=true] { grid-column: 1/-1 }
+.mini-grid :is(svg,canvas) { display: block; width: 100%; aspect-ratio: 2; background: #101822; border-radius: var(--radius-sm); margin-top: 8px }
+.mini .viz-value { color: var(--cyan) }
+@container (min-width: 340px) { .mini-grid:not([data-cols="1"]) { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+@container (min-width: 550px) { .mini-grid[data-cols="3"] { grid-template-columns: repeat(3,minmax(0,1fr)) } }

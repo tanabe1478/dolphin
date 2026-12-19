@@ -6,6 +6,7 @@ import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
 export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+  minis(action: 'list'|'save'|'remove', input?: string | import('../src/mini.ts').Mini): Promise<import('../src/mini.ts').Entry[]>;
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
   chooseDraftAvatar(): Promise<{ token: string; preview: string } | undefined>;
@@ -23,6 +24,7 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   onTick(callback: (error: string) => void): () => void;
 };
 const bridge: Bridge = {
+  minis: (action,input) => ipcRenderer.invoke('minis',action,input),
   list: () => ipcRenderer.invoke('list'),
   avatar: (bot, reset) => ipcRenderer.invoke('avatar', bot, reset),
   models: () => ipcRenderer.invoke('models'),

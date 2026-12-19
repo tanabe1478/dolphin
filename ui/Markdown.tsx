@@ -1,3 +1,5 @@
+import { readMini } from '../src/mini.ts';
+import { MiniCard } from './MiniApp.tsx';
 import { readVisual } from '../src/visual.ts';
 import { VisualCard } from './Visual.tsx';
 import React from 'react';
@@ -22,6 +24,10 @@ const components: Components = {
       if (block.startsWith('```dolphin-viz')) {
         const data = readVisual(block);
         return data ? <VisualCard key={block} data={data}/> : <pre>{children}</pre>;
+      }
+      if (block.startsWith('```dolphin-app')) {
+        const app = readMini(block);
+        return app ? <MiniCard key={block} app={app}/> : <pre>{children}</pre>;
       }
       const revision = readFence(block, streaming, ['libre-md', 'libre-ui', 'dolphin-ui']);
       if (revision) return <LibreUI key={`${start}:${revision.format ?? 'app'}`} {...revision} locale="ja"/>;

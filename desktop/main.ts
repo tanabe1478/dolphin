@@ -1,3 +1,4 @@
+import { miniStore } from './miniStore.ts';
 import { avatar, chooseAvatar, saveAvatar } from './avatar.ts';
 import { startup } from './startup.ts';
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerMonitor, Tray } from 'electron';
@@ -87,6 +88,7 @@ async function start() {
   // Keep only the selected, normalized PNG in the main process until creation.
   let draftAvatar: { token: string; png: Buffer } | undefined;
   const handlers = {
+    minis: (action: unknown, input: unknown) => useCore(() => miniStore(base, z.enum(['list','save','remove']).parse(action), input)),
     startup: (enabled: unknown) => {
       if (process.platform !== 'win32' || !app.isPackaged) return 'unsupported';
       return startup(app, process.execPath, z.boolean().optional().parse(enabled));

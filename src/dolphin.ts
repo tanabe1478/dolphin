@@ -1,3 +1,4 @@
+import { miniInstructions } from './mini.ts';
 import { visualInstructions } from './visual.ts';
 import { documentInstructions, instructions } from 'libre-intelligent-ui';
 import { randomUUID } from 'node:crypto';
@@ -61,6 +62,7 @@ const interactiveUI = [
   instructions(),
   documentInstructions(),
   visualInstructions,
+  miniInstructions,
 ].join('\n\n');
 
 async function identity(dir: string) {

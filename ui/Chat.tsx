@@ -1,3 +1,4 @@
+import { MiniLibrary, Revise } from './MiniApp.tsx';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
 import type { Operation } from '../src/activity.ts';
@@ -222,7 +223,12 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
   const history = feed?.rows ?? [];
   // A completed tool preamble can enter history while the same turn is still generating.
   const rows = busy || (settling && partial && !saved) ? [...history, null] : history;
+  const revise = busy || approval || changing || target || draft ? undefined : (text: string) => {
+    edit(text);
+    requestAnimationFrame(() => { const input = document.querySelector<HTMLTextAreaElement>('#message'); input?.focus(); input?.setSelectionRange(text.length,text.length); });
+  };
   return <div className="desk"><div className="thread">
+    <Revise.Provider value={revise}>
     <ol className="conversation" ref={log} aria-label="会話履歴" onScroll={e => {
       const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
     }}>
@@ -256,6 +262,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         {jobs.filter(i => choice.includes(i.id)).map(i => <p key={i.id}><button disabled={changing} type="button" onClick={() => void change(i.id, 'resume')}>{new Date(i.at).toLocaleString()} · {i.text.slice(0, 100)} を再開</button></p>)}
       </li>}
     </ol>
+    </Revise.Provider>
     {top && <JobCard item={top} avatar={owner && <><Avatar bot={owner}/>{owner.id !== bot.id && `${owner.displayName} · `}</>}
       open={() => top.bot === bot.id ? showJobs(top.id) : showOwner(top.bot)}/>}
     <div role="alert">{error}</div><div className="chat-notice" role="status">{notice}</div>
@@ -268,6 +275,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}/>
       <div className="compose-tools"><ModelPicker bot={bot.id} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
+        {!busy && !directJob && <Revise.Provider value={revise}><MiniLibrary/></Revise.Provider>}
         {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
         {job && top === job && !target && !busy && !job.stop && <button className="guide-target" type="button" onClick={() => {
           setTarget(job.id); document.getElementById('message')?.focus();

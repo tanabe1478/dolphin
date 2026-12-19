@@ -302,7 +302,12 @@ try {
         paused.status = 'completed';
       });
       const partial = [
-        '続きの返答', '', '```dolphin-viz', JSON.stringify({ title: '高度な可視化', theme: 'forest', icon: 'calendar', views: [
+        '続きの返答', '', '```dolphin-app', JSON.stringify({ title: '料金試算', columns: 2, duration: 4,
+          inputs: [['n','台数',1,8,1,2]], steps: [['cost','mul','n',100],['pos','mul','t',50]],
+          cards: [{ type: 'metric', label: '料金', value: 'cost', unit: '円' },
+            { type: 'canvas', label: '台数表示', shapes: [['rect',0,0,'cost',100,'mint']] },
+            { type: 'svg', label: '移動', shapes: [['circle','pos',100,12,0,'sky']] }],
+        }), '```', '', '```dolphin-viz', JSON.stringify({ title: '高度な可視化', theme: 'forest', icon: 'calendar', views: [
           { type: 'planner', title: '日程案', items: [['調査',''],['設計','2026-04-02']] },
           { type: 'radar', title: '性能', max: 10, items: [['速度', 3], ['品質', 8], ['費用', 6]] },
           { type: 'scatter', title: '分布', x: '時間', y: '金額', items: [['サンプルA', -2, 7], ['サンプルB', 0, 7]] },
@@ -470,6 +475,24 @@ try {
     const right = await page.locator('.user .bubble').boundingBox();
     const icon = await page.locator('.assistant img.avatar').first().boundingBox();
     assert.ok(icon.x + icon.width < left.x && left.x < right.x);
+    const mini = page.getByRole('region', { name: '料金試算' });
+    await mini.getByRole('button', { name: 'ミニアプリを開く' }).click();
+    await mini.getByText('200 円', { exact: true }).waitFor();
+    await mini.getByLabel('台数', { exact: true }).press('ArrowRight');
+    await mini.getByText('300 円', { exact: true }).waitFor();
+    await mini.getByRole('button', { name: '再生', exact: true }).click();
+    await mini.locator('svg circle:not([cx="0"])').waitFor();
+    await mini.getByRole('button', { name: '一時停止' }).click();
+    assert.equal(await mini.locator('canvas').evaluate(c => c.getContext('2d').getImageData(10,10,1,1).data[3]), 255);
+    await mini.getByRole('button', { name: 'この版を端末に保存' }).click();
+    await mini.getByText('現在の設定をこの端末のミニアプリに保存しました。').waitFor();
+    await mini.getByRole('button', { name: 'アプリを閉じる' }).click();
+    await page.getByRole('button', { name: 'ミニアプリ', exact: true }).click();
+    const library = page.getByRole('dialog', { name: '保存したミニアプリ' });
+    await library.getByText('300 円', { exact: true }).waitFor();
+    await library.getByRole('button', { name: '修正依頼を下書き' }).click();
+    assert.match(await page.getByLabel('メッセージ').inputValue(), /料金試算.*\n変更したい点：$/);
+    await page.getByLabel('メッセージ').fill('');
     await page.getByRole('button', { name: /あおい さん/ }).click();
     await page.getByRole('button', { name: '応答を停止' }).click();
     await page.getByRole('button', { name: '送信 ↑' }).waitFor();
