@@ -1,3 +1,4 @@
+import {verifyPhone,type Device} from './mobileDevice.ts';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -11,16 +12,15 @@ import type { Line } from '../src/activity.ts';
 
 export type Target = { bot:string; thread?:string };
 export type SharedActions = {
-  label(target:Target): Promise<string>;
+  rooms():Promise<(Target & {label:string})[]>;
   read(target:Target):Promise<{rows:Line[];partial:string;running:boolean;waiting:boolean}>;
   send(target:Target,key:string,text:string,active:()=>boolean,image?:string):Promise<void|'restart'>;
 };
 const key = () => randomBytes(32).toString('base64url');
-const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),text:z.string().trim().max(8000),image:z.boolean().optional() });
-const login = z.strictObject({type:z.literal('join'),ticket:z.union([z.string().length(43),z.literal('')])});
-
-// Only the PC selects the conversation. Never accept a remote bot, thread or IPC method.
-export async function shareChat(origin:string,target:Target,label:string,actions:SharedActions,port=47633) {
+const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),room:z.string().length(64),text:z.string().trim().max(8000),image:z.boolean().optional() });
+const select=z.strictObject({type:z.literal('select'),room:z.string().length(64)});
+const roomId=(t:Target)=>createHash('sha256').update(JSON.stringify([t.bot,t.thread])).digest('hex');
+export async function shareChat(origin:string,target:Target,label:string,actions:SharedActions,port=47633,device?:Device,register?:(d:Device)=>void) {
   const host=new URL(probeOrigin.parse(origin)).host;
   const root=resolve(import.meta.dirname,import.meta.filename.endsWith('.ts')?'..':'../..');
   const files=new Map<string,[string,string]>([
@@ -32,26 +32,19 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   // Only previews belonging to the current history window can be requested.
   let previews=new Map<string,string>();
   const prefix='data:image/png;base64,';
-  let remembered:string|undefined;
-  const cookieName='__Host-dolphin-chat';
-  const known=(req:IncomingMessage)=>!!remembered && !!req.headers.cookie?.split(/; */).includes(cookieName+'='+remembered);
+
   const allowed=(req:IncomingMessage)=>req.method==='GET' && req.headers.host===host && !('tailscale-funnel-request' in req.headers);
   const server=createServer({headersTimeout:10000,requestTimeout:15000},(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',`default-src 'none'; connect-src 'self' wss://${host}; manifest-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
-    if(req.method==='POST' && (req.url==='/remember'||req.url==='/preview') && req.headers.host===host && req.headers.origin===origin && !('tailscale-funnel-request' in req.headers)
-        && paired && !stopped && req.headers['x-dolphin-session']===resume){
-      if(req.url==='/preview'){
-        const id=req.headers['x-preview'];
-        const data=typeof id==='string' && previews.get(id);
-        if(!data){res.writeHead(404).end();return;}
-        res.writeHead(200,{'Content-Type':'image/png'}).end(Buffer.from(data.slice(prefix.length),'base64'));return;
-      }
-      remembered=req.headers['x-remember']==='yes'?key():undefined;
-      res.setHeader('Set-Cookie',`${cookieName}=${remembered??''}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${remembered?28800:0}`);
-      res.writeHead(204).end();return;
+    if(req.method==='POST' && req.url==='/preview' && req.headers.host===host && req.headers.origin===origin && !('tailscale-funnel-request' in req.headers)
+        && phone?.readyState===WebSocket.OPEN && !stopped && req.headers['x-dolphin-session']===resume){
+      const id=req.headers['x-preview'];
+      const data=typeof id==='string' && previews.get(id);
+      if(!data){res.writeHead(404).end();return;}
+      res.writeHead(200,{'Content-Type':'image/png'}).end(Buffer.from(data.slice(prefix.length),'base64'));return;
     }
     if (!allowed(req)) { res.writeHead(403).end();return; }
     const file=files.get(req.url??'');
@@ -66,8 +59,10 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   });
   server.maxConnections=20;
   const sockets=new WebSocketServer({noServer:true,maxPayload:49152,perMessageDeflate:false});
-  const ticket=key(), resume=key(), expires=Date.now()+5*60000;
-  let paired=false, stopped=false, sending=false, loading=false, refreshAgain=false;
+  const ticket=key(), expires=Date.now()+5*60000;
+  let resume='',revision=0;
+  let catalog=new Map<string,Target & {label:string}>();
+  let paired=!!device, stopped=false, sending=false, loading=false, refreshAgain=false;
   let phone:WebSocket|undefined;
   let previous='', last=0;
   const seen=new Set<string>();
@@ -81,7 +76,16 @@ export async function shareChat(origin:string,target:Target,label:string,actions
     if(loading){refreshAgain=true;return;}
     loading=true;
     try {
-      const view=await actions.read(target);
+      const version=revision;
+      const rooms=await actions.rooms();
+      if(stopped||version!==revision)return;
+      catalog=new Map(rooms.map(room=>[roomId(room),room]));
+      const room=roomId(target);
+      const selected=catalog.get(room);
+      if(!selected)throw Error('選択した会話がありません');
+      label=selected.label;
+      const view=await actions.read(selected);
+      if(stopped||version!==revision)return;
       let remaining=100000;
       const rows=[];
       const available=new Map<string,string>();
@@ -99,7 +103,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
         rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile,images});
       }
       previews=available;
-      const snapshot={type:'view',label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
+      const snapshot={type:'view',room,rooms:rooms.map(r=>({id:roomId(r),label:r.label})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
       const data=JSON.stringify(snapshot);
       if(previous!==data){previous=data;publish(snapshot);}
     } catch {publish({type:'error',text:'履歴の更新に失敗しました。再接続してください。'});}
@@ -108,6 +112,8 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   server.on('upgrade',(req,stream,head)=>{
     if(stopped || !allowed(req) || req.url!=='/chat' || req.headers.origin!==origin || sockets.clients.size>=6){stream.destroy();return;}
     sockets.handleUpgrade(req,stream,head,ws=>{
+      const nonce=key();
+      ws.send(JSON.stringify({type:'challenge',nonce}));
       let timeout=setTimeout(()=>ws.terminate(),7000);
       let lastPing=0, image='';
       ws.on('error',()=>ws.terminate());
@@ -117,12 +123,13 @@ export async function shareChat(origin:string,target:Target,label:string,actions
         let data:unknown;
         try {data=JSON.parse(bytes.toString());} catch {ws.terminate();return;}
         if(ws!==phone){
-          const parsed=login.safeParse(data);
-          if(!parsed.success || (paired ? parsed.data.ticket!==resume && !(parsed.data.ticket==='' && known(req)) : Date.now()>=expires || parsed.data.ticket!==ticket)) {
-            ws.close(4003);return;
+          const verified=verifyPhone(data,origin,nonce,device,Date.now()<expires?ticket:undefined);
+          if(!verified){ws.close(4003);return;}
+          if(!device){
+            try{register?.(verified);device=verified;}catch{ws.close(4003);return;}
           }
-          phone?.close(4004);phone=ws;paired=true;previous='';
-          publish({type:'joined',ticket:resume,remembered:known(req)});void refresh();
+          phone?.close(4004);phone=ws;paired=true;previous='';revision++;resume=key();
+          publish({type:'joined',ticket:resume});void refresh();
         } else if(data==='ping') {
           if(Date.now()-lastPing<500){ws.terminate();return;}
           lastPing=Date.now();publish('pong');
@@ -131,18 +138,26 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(part.length<4 || image.length+part.length>1398104 || !/^[a-zA-Z0-9+/=]+$/.test(part)){ws.close(4003);return;}
           image+=part;
         } else {
+          const choice=select.safeParse(data);
+          if(choice.success){
+            const next=catalog.get(choice.data.room);
+            if(!next||image){ws.close(4003);return;}
+            target=next;revision++;previous='';previews.clear();void refresh();return;
+          }
           const parsed=message.safeParse(data);
-          if(!parsed.success){ws.close(4003);return;}
+          if(!parsed.success||parsed.data.room!==roomId(target)||!catalog.has(parsed.data.room)){ws.close(4003);return;}
           const {key:id,text}=parsed.data;
           const png=image||undefined;image='';
           if(!!parsed.data.image!==!!png || (!text && !png)){ws.close(4003);return;}
           if(seen.has(id)){void refresh();return;}
-          if(sending || Date.now()-last<1000 || seen.size>=500){publish({type:'error',text:'送信できません。処理中または共有の上限です。'});return;}
+          if(sending || Date.now()-last<1000){publish({type:'error',text:'送信できません。処理中または共有の上限です。'});return;}
+          if(seen.size>=500)seen.delete(seen.values().next().value!);
+          const destination=roomId(target);
           sending=true;seen.add(id);last=Date.now();
           void actions.send(target,id,text,()=>!stopped,png).then(result=>{
-            if(result==='restart') publish({type:'restart'});
+            if(destination===roomId(target)&&result==='restart') publish({type:'restart'});
           }).catch(()=>{
-            publish({type:'error',text:'送信結果を確認できません。履歴を確認してください。'});
+            if(destination===roomId(target))publish({type:'error',text:'送信結果を確認できません。履歴を確認してください。'});
           }).finally(()=>{sending=false;void refresh();});
         }
         clearTimeout(timeout);timeout=setTimeout(()=>ws.terminate(),24000);
@@ -152,6 +167,6 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   server.listen(port,'127.0.0.1');await once(server,'listening');
   return {server, url:origin+'/#'+ticket,refresh,
     state:()=>({label,paired,connected:phone?.readyState===WebSocket.OPEN,expires}),
-    stop(){if(stopped)return;stopped=true;server.close();server.closeAllConnections();for(const ws of sockets.clients){ws.close(4003);setTimeout(()=>ws.terminate(),1000).unref();}sockets.close();},
+    stop(revoke=false){if(stopped)return;stopped=true;server.close();server.closeAllConnections();for(const ws of sockets.clients){ws.close(revoke?4003:1012);setTimeout(()=>ws.terminate(),1000).unref();}sockets.close();},
   };
 }

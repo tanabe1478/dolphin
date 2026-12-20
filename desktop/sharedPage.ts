@@ -3,15 +3,14 @@ export const html=`<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="theme-color" content="#16232f"><link rel="manifest" href="/manifest.webmanifest">
 <title>Dolphin Mobile</title><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/chat.css">
 <header><div><small>DOLPHIN · MOBILE</small><h1 id="label">チャット</h1></div><button id="retry">接続中…</button></header>
-<details><summary>ホーム画面から開く</summary>
-<label><input id="remember" type="checkbox" disabled>この端末で共有終了まで再接続を許可</label><p>自分専用の端末でのみ有効にしてください。Chrome のメニューから「ホーム画面に追加」を選択します。共有は最長8時間です。</p></details>
+<select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select>
 <main id="log" aria-label="会話履歴"></main><footer><div id="info" role="status"></div>
 <div id="preview" hidden><img alt="送信前の画像"><button id="remove" type="button">削除</button><small>送信するとモデルに共有し、履歴に保存します。</small></div>
 <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <form><button type="button" id="attach" aria-label="画像を添付">＋</button><textarea maxlength="8000" rows="1" aria-label="メッセージ" placeholder="メッセージを入力"></textarea><button id="send" disabled>送信</button></form>
 <small>PC と同じ会話・ツール権限 · 承認画面は PC に表示</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
 export const css=`*{box-sizing:border-box}body{margin:auto;background:#111b23;color:#eff5f7;font:16px/1.55 system-ui;display:flex;flex-direction:column;height:100dvh;max-width:720px}
-header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+#rooms{margin:6px 14px;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
 small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12em}main{overflow:auto;flex:1;padding:16px;overflow-wrap:anywhere}
 article{white-space:pre-wrap;margin:6px 0 18px;max-width:96%}.user{background:#22494c;border-radius:18px 18px 3px 18px;margin-left:auto;width:fit-content;padding:10px 14px}.user small{color:#a9e4d8}article small{display:block;margin-bottom:3px}
 textarea,button{font:inherit;color:inherit;border:1px solid #436077;background:#14212c;padding:10px;border-radius:14px}button{flex:none;min-height:44px}textarea{width:100%;resize:none;field-sizing:content;max-height:24dvh}#send{background:#67e8cc;color:#102530;font-weight:bold;padding-inline:16px}#retry{font-size:13px;color:#67e8cc}button:disabled{opacity:.45}footer{padding-bottom:max(14px,env(safe-area-inset-bottom))}#info{font-size:13px;color:#ffd68a;margin-bottom:4px}
@@ -20,21 +19,21 @@ article img{display:block;width:min(240px,65vw);height:180px;object-fit:contain;
 // No URL token after initial load, automatic persistence, HTML interpretation, or automatic message retries.
 export const script=`
 const el=id=>document.getElementById(id), log=el('log'), draft=document.querySelector('textarea');
-let ticket=location.hash.slice(1), socket, timer, retries=0, ready=false, busy=true, pending, error='', suspended=false;
+let invite=location.hash.slice(1),ticket='',room='',desired='', socket, timer, retries=0, ready=false, busy=true, pending, error='', suspended=false;
 history.replaceState(null,'','/');
 let image='', converting=false, expired=false;
-const remember=el('remember');
-remember.onchange=async()=>{
-  remember.disabled=true;
-  try{
-    const response=await fetch('/remember',{method:'POST',headers:{'X-Dolphin-Session':ticket,'X-Remember':remember.checked?'yes':'no'}});
-    if(!response.ok)throw Error();
-  }catch{remember.checked=!remember.checked;el('info').textContent='端末設定の変更に失敗しました。';}
-  finally{remember.disabled=!ready;}
-};
+const rooms=el('rooms'),drafts=new Map();
+try{desired=localStorage.getItem('dolphin.lastRoom')||'';}catch{}
+function choose(id){
+  if(room)drafts.set(room,{text:draft.value,image});
+  desired=id;ready=false;buttons();
+  socket.send(JSON.stringify({type:'select',room:id}));
+}
+rooms.onchange=()=>{if(ready)choose(rooms.value);};
 function buttons(){
+  rooms.disabled=!ready||!!pending||converting;draft.disabled=!ready;
   el('send').disabled=!ready||busy||!!pending||converting||!(draft.value.trim()||image);
-  el('attach').disabled=!!pending||converting;
+  el('attach').disabled=!ready||!!pending||converting;
 }
 function preview(value){
   image=value;el('preview').hidden=!value;
@@ -104,7 +103,7 @@ function render(view){
   buttons();
 }
 function reset(){
-  clearTimeout(timer);const old=socket;socket=undefined;ready=false;remember.disabled=true;buttons();if(old)old.close();
+  clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
 }
 function lost(ws){
   if(ws!==socket)return;reset();
@@ -112,16 +111,15 @@ function lost(ws){
 }
 function connect(){
   reset();
-  if(expired){el('retry').textContent='共有終了';el('info').textContent='PC で新しい共有用 QR コードを発行してください。';return;}
+  if(expired){el('retry').textContent='未登録';el('info').textContent='PC の端末登録用 QR を Chrome で読み取ってください。';return;}
   if(suspended||document.hidden||!navigator.onLine){el('retry').textContent='一時停止';return;}
   el('retry').textContent='接続中…';
   const ws=socket=new WebSocket('wss://'+location.host+'/chat');
   timer=setTimeout(()=>lost(ws),10000);
-  ws.onopen=()=>{if(ws===socket)ws.send(JSON.stringify({type:'join',ticket}));};
   ws.onclose=e=>{
     if(ws!==socket)return;
     if(e.code===4004){reset();el('retry').textContent='ここで再開';return;}
-    if(e.code===4003){expired=true;visible.disconnect();ticket='';reset();DolphinMobile.retain([]);log.replaceChildren();preview('');connect();}else lost(ws);
+    if(e.code===4003){expired=true;visible.disconnect();ticket='';rooms.replaceChildren();drafts.clear();draft.value='';pending=undefined;el('label').textContent='Dolphin';reset();DolphinMobile.retain([]);log.replaceChildren();preview('');connect();}else lost(ws);
   };
   function heartbeat(){
     clearTimeout(timer);timer=setTimeout(()=>{
@@ -133,8 +131,12 @@ function connect(){
     if(ws!==socket)return;
     const data=JSON.parse(e.data);
     if(data==='pong'){heartbeat();return;}
+    if(data.type==='challenge'){
+      DolphinMobile.prove(data.nonce,invite).then(proof=>{if(ws===socket&&ws.readyState===1)ws.send(JSON.stringify(proof));})
+        .catch(()=>{if(ws===socket){expired=true;connect();}});return;
+    }
     if(data.type==='joined'){
-      remember.checked=data.remembered;remember.disabled=false;ticket=data.ticket; retries=0; el('retry').textContent='接続済み';heartbeat();return;
+      invite='';ticket=data.ticket; retries=0; el('retry').textContent='接続済み';heartbeat();return;
     }
     if(data.type==='restart'){
       pending=undefined;error='PC に再起動の確認カードを表示しました。';el('info').textContent=error;buttons();return;
@@ -143,6 +145,15 @@ function connect(){
       restore();error=data.text;el('info').textContent=error;buttons();return;
     }
     if(data.type==='view'){
+      if(desired && desired!==data.room && data.rooms.some(r=>r.id===desired)){choose(desired);return;}
+      if(room!==data.room){
+        if(room){const saved=drafts.get(data.room);draft.value=saved?.text||'';preview(saved?.image||'');error='';}
+        room=data.room;desired=room;log.replaceChildren();DolphinMobile.retain([]);
+        try{localStorage.setItem('dolphin.lastRoom',room);}catch{}
+      }
+      const options=JSON.stringify(data.rooms);
+      if(rooms.catalog!==options){rooms.catalog=options;rooms.replaceChildren(...data.rooms.map(r=>new Option(r.label,r.id)));}
+      rooms.value=room;
       if(pending && !data.busy && !data.rows.some(r=>r.id==='chat:'+pending.key)){
         restore();error='送信未確認です。履歴を確認してください。';
       }
@@ -154,7 +165,7 @@ document.querySelector('form').onsubmit=e=>{
   e.preventDefault();if(el('send').disabled||socket?.readyState!==1)return;
   const text=draft.value.trim(), key=crypto.randomUUID();
   for(let i=0;i<image.length;i+=32768)socket.send(JSON.stringify('png:'+image.slice(i,i+32768)));
-  socket.send(JSON.stringify({type:'send',key,text,image:!!image}));pending={key,text,image};preview('');draft.value='';error='';
+  socket.send(JSON.stringify({type:'send',room,key,text,image:!!image}));pending={key,text,image};preview('');draft.value='';error='';
   log.append(row('user',text,'あなた · 送信確認中',null,[],pending.image));log.scrollTop=log.scrollHeight;el('info').textContent='送信中…';buttons();
 };
 draft.oninput=buttons;el('retry').onclick=connect;

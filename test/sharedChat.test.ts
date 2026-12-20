@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID,generateKeyPairSync,sign,createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,24 +15,34 @@ function connect(service:Awaited<ReturnType<typeof shareChat>>,site=origin){
   const address=service.server.address();if(!address || typeof address==='string')throw Error();
   return new WebSocket(`ws://127.0.0.1:${address.port}/chat`,{headers:{host:new URL(origin).host},origin:site});
 }
-const enter=(ws:WebSocket,ticket:string)=>ws.send(JSON.stringify({type:'join',ticket}));
-const actions:SharedActions={label:async()=>'demo',read:async()=>({rows:[],partial:'',running:false,waiting:false}),send:async()=>{}};
+const phone=()=>generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+const first=phone();
+const route=(thread?:string)=>createHash('sha256').update(JSON.stringify(['alpha',thread])).digest('hex');
+function enter(ws:WebSocket,ticket:string,pair=first){
+  ws.once('message',raw=>{
+    const {nonce}=JSON.parse(raw.toString());
+    const publicKey=pair.publicKey.export({format:'der',type:'spki'}).toString('base64');
+    const signature=sign('sha256',Buffer.from(`Dolphin Mobile v1|${origin}|${nonce}`),{key:pair.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64');
+    ws.send(JSON.stringify({type:'prove',ticket,publicKey,signature}));
+  });
+}
+const actions:SharedActions={rooms:async()=>[{bot:'alpha',label:'demo'}],read:async()=>({rows:[],partial:'',running:false,waiting:false}),send:async()=>{}};
 
-test('shared QR admits once, reconnects by session ticket, rejects other origins and routing fields',async()=>{
+test('shared QR admits once, reconnects by device proof, rejects other origins and routing fields',async()=>{
   const send=vi.fn(async()=>{});
   const service=await shareChat(origin,{bot:'alpha'},'alpha',{...actions,send},0);
   const ticket=service.url.split('#')[1];
   try {
     await expect(once(connect(service,'https://wrong.example'),'open')).rejects.toThrow();
-    const stranger=connect(service);await once(stranger,'open');
+    const stranger=connect(service);
     enter(stranger,'A'.repeat(43));expect((await once(stranger,'close'))[0]).toBe(4003);
-    const ws=connect(service);await once(ws,'open');enter(ws,ticket);
-    const resume=JSON.parse((await once(ws,'message'))[0].toString()).ticket;
-    const duplicate=connect(service);await once(duplicate,'open');enter(duplicate,ticket);
+    const ws=connect(service);enter(ws,ticket);
+    await vi.waitFor(()=>expect(service.state().paired).toBe(true));
+    const duplicate=connect(service);enter(duplicate,ticket,phone());
     expect((await once(duplicate,'close'))[0]).toBe(4003);
-    const restored=connect(service);await once(restored,'open');enter(restored,resume);
-    await once(restored,'message');
-    const data={type:'send',key:randomUUID(),text:'hello'};
+    const restored=connect(service);enter(restored,'');
+    await once(restored,'message');await once(restored,'message');
+    const data={type:'send',room:route(),key:randomUUID(),text:'hello'};
     restored.send(JSON.stringify(data));restored.send(JSON.stringify(data));
     restored.send(JSON.stringify({...data,bot:'other'}));await once(restored,'close');
     expect(send).toHaveBeenCalledTimes(1);
@@ -57,13 +67,13 @@ test('PC and phone use one durable conversation with identical MCP approval beha
     ]));
     await app.chat('alpha','pc input',randomUUID(),undefined,'followUp',thread);
     service=await shareChat(origin,{bot:'alpha',thread},'selected',{
-      ...actions, read:t=>app.timeline(t.bot,t.thread),
+      ...actions,rooms:async()=>[{bot:'alpha',thread,label:'selected'}], read:t=>app.timeline(t.bot,t.thread),
       send:async(t,id,text)=>{await app.chat(t.bot,text,randomUUID(),undefined,'followUp',t.thread,[],id,true);},
     },0);
     const ws=connect(service);const messages:string[]=[];ws.on('message',data=>messages.push(data.toString()));
-    await once(ws,'open');enter(ws,service.url.split('#')[1]);
+    enter(ws,service.url.split('#')[1]);
     await vi.waitFor(()=>expect(messages.at(-1)).toContain('answer pc'));
-    ws.send(JSON.stringify({type:'send',key:randomUUID(),text:'phone input'}));
+    ws.send(JSON.stringify({type:'send',room:route(thread),key:randomUUID(),text:'phone input'}));
     await vi.waitFor(()=>expect(messages.at(-1)).toContain('answer phone'),{timeout:7000});
     expect(decisions.map(s=>JSON.parse(s).query)).toEqual(['pc','phone']);
     expect(results[0]).toContain('found:pc');expect(results[1]).toContain('declined');
@@ -76,17 +86,55 @@ test('PC and phone use one durable conversation with identical MCP approval beha
   } finally {service?.stop();await app.close();await rm(base,{recursive:true,force:true});}
 },15000);
 
-test('resume without opt-in and oversized uploads are rejected before chat admission',async()=>{
+test('unregistered device and oversized uploads are rejected before chat admission',async()=>{
   const send=vi.fn(async()=>{});
   const service=await shareChat(origin,{bot:'alpha'},'alpha',{...actions,send},0);
   try {
-    const ws=connect(service);await once(ws,'open');enter(ws,service.url.split('#')[1]);
-    await once(ws,'message');
-    const anonymous=connect(service);await once(anonymous,'open');enter(anonymous,'');
+    const ws=connect(service);enter(ws,service.url.split('#')[1]);
+    await vi.waitFor(()=>expect(service.state().paired).toBe(true));
+    const anonymous=connect(service);enter(anonymous,'',phone());
     expect((await once(anonymous,'close'))[0]).toBe(4003);
     const closed=once(ws,'close');
     for(let i=0;i<43;i++)ws.send(JSON.stringify('png:'+'A'.repeat(32768)));
     expect((await closed)[0]).toBe(4003);
     expect(send).not.toHaveBeenCalled();
   } finally {service.stop();}
+});
+
+test('device registration survives service restart, but manual removal invalidates old enrollment',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'mobile-device-test-'));
+  const {deviceStore}=await import('../desktop/mobileDevice.ts');
+  const start=()=>shareChat(origin,{bot:'alpha'},'demo',actions,0,deviceStore(dir).read(),deviceStore(dir).save);
+  let service=await start();
+  try{
+    const ticket=service.url.split('#')[1];
+    const ws=connect(service);enter(ws,ticket);
+    await vi.waitFor(()=>expect(deviceStore(dir).read()?.origin).toBe(origin));
+    service.stop();service=await start();
+    const resumed=connect(service);enter(resumed,'');
+    await vi.waitFor(()=>expect(service.state().connected).toBe(true));
+    const closed=once(resumed,'close');
+    deviceStore(dir).revoke();service.stop(true);
+    expect((await closed)[0]).toBe(4003);
+    service=await start();
+    const revoked=connect(service);enter(revoked,ticket);
+    expect((await once(revoked,'close'))[0]).toBe(4003);
+    expect(deviceStore(dir).read()).toBeUndefined();
+  }finally{service.stop();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a stale send cannot be redirected after switching conversations',async()=>{
+  const send=vi.fn(async()=>{});
+  const service=await shareChat(origin,{bot:'alpha'},'home',{...actions,send,
+    rooms:async()=>[{bot:'alpha',label:'home'},{bot:'alpha',thread:'two',label:'other'}]},0);
+  try{
+    const ws=connect(service);const views:string[]=[];
+    ws.on('message',raw=>{const item=JSON.parse(raw.toString());if(item.type==='view')views.push(item.room);});
+    enter(ws,service.url.split('#')[1]);
+    await vi.waitFor(()=>expect(views).toEqual([route()]));
+    ws.send(JSON.stringify({type:'select',room:route('two')}));
+    await vi.waitFor(()=>expect(views.at(-1)).toBe(route('two')));
+    ws.send(JSON.stringify({type:'send',room:route(),key:randomUUID(),text:'old draft'}));
+    expect((await once(ws,'close'))[0]).toBe(4003);expect(send).not.toHaveBeenCalled();
+  }finally{service.stop();}
 });

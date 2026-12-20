@@ -109,13 +109,11 @@ async function start() {
   function notifyDesktop(){
     if(!quitting && !win.isDestroyed() && win.webContents.getURL()===url) win.webContents.send('tick','');
   }
-  const shared=chatControl({
-    label:target=>interact(async core=>{
-      const bot=(await core.list()).find(b=>b.id===target.bot);
-      const thread=target.thread ? bot?.threads?.find(t=>t.key===target.thread) : undefined;
-      if(!bot || (target.thread && !thread))throw Error('会話が見つかりません。');
-      return `${bot.displayName} / ${thread?.title ?? 'ホーム'}`;
-    }),
+  const shared=chatControl(base,{
+    rooms:()=>interact(async core=>(await core.list()).flatMap(bot=>[
+      {bot:bot.id,label:`${bot.displayName} / ホーム`},
+      ...(bot.threads??[]).map(t=>({bot:bot.id,thread:t.key,label:`${bot.displayName} / ${t.title}`})),
+    ])),
     read:target=>interact(core=>core.timeline(target.bot,target.thread,thumbnail)),
     async send(target,key,message,active,image){
       await sendChat(target.bot,target.thread,message,key,image?readScreenshots([image]):[],'followUp',active);

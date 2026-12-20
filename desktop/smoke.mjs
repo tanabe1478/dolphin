@@ -97,9 +97,8 @@ try {
       ipcMain.handle('startup', () => 'on');
     });
     await page.getByRole('button', { name: 'アプリ設定' }).click();
-    await page.getByText('スマホと会話を共有').waitFor();
-    await page.getByLabel('共有する会話').selectOption({index:1});
-    assert.ok(await page.getByRole('button',{name:'共有用QRを発行'}).isEnabled());
+    await page.getByText('Dolphin Mobile · 端末登録').waitFor();
+    assert.ok(await page.getByRole('button',{name:'端末登録用QRを発行'}).isEnabled());
     assert.equal(await page.evaluate(()=>window.dolphin.sharedChat({action:'state'})),undefined);
     await page.getByText('Dolphin Mobile · 接続テスト').waitFor();
     assert.equal(await page.evaluate(async () => (await window.dolphin.mobile({action:'state'})).state),undefined);

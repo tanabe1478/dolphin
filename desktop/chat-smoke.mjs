@@ -10,11 +10,13 @@ const host=new URL(origin).host;
 const rows=[{id:'1',role:'user',text:'PCで開始'}];
 let calls=0, received;
 rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ図表","views":[{"type":"table","title":"検証","columns":["項目"],"rows":[["みかん"],["りんご"]]}]}\n```'});
-const service=await shareChat(origin,{bot:'demo'},'PC / 会話',{
-  label:async()=>'demo',read:async()=>({rows,partial:'',running:false,waiting:false}),
+let device;
+const start=()=>shareChat(origin,{bot:'demo'},'PC / 会話',{
+  rooms:async()=>[{bot:'demo',label:'ホーム'},{bot:'another',label:'別のBot'}],read:async t=>({rows:t.bot==='demo'?rows:[{id:'4',role:'user',text:'別の会話'}],partial:'',running:false,waiting:false}),
   send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['data:image/png;base64,'+image]:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
-},0);
-const port=service.server.address().port;
+},0,device,d=>{device=d;});
+let service=await start();
+let port=service.server.address().port;
 let browser;
 try {
   browser=await chromium.launch({channel:'chrome',headless:true});
@@ -58,11 +60,20 @@ try {
   await page.getByText('スマホ図表').waitFor();
   await page.getByLabel('表を検索').fill('みかん');
   assert.equal(await page.getByText('りんご').count(),0);
-  await page.locator('summary').click();
-  await page.locator('#remember').check();
-  await page.waitForFunction(()=>!document.getElementById('remember').disabled);
-  const stored=(await page.context().cookies(origin)).find(c=>c.name==='__Host-dolphin-chat');
-  assert.ok(stored?.httpOnly && stored.secure && stored.sameSite==='Strict');
+  await page.getByLabel('メッセージ').fill('ホームの下書き');
+  await page.locator('#rooms').selectOption({index:1});
+  await page.getByText('別の会話').waitFor();
+  assert.equal(await page.getByText('PCで開始').count(),0);
+  assert.equal(await page.getByLabel('メッセージ').inputValue(),'');
+  await page.locator('#rooms').selectOption({index:0});
+  await page.getByText('PCで開始').waitFor();
+  assert.equal(await page.getByLabel('メッセージ').inputValue(),'ホームの下書き');
+  await page.locator('#rooms').selectOption({index:1});
+  await page.getByText('別の会話').waitFor();
+  service.stop();service=await start();port=service.server.address().port;
+  await page.reload();await page.getByText('別の会話').waitFor();
+  await page.locator('#rooms').selectOption({index:0});
+  await page.getByText('PCで開始').waitFor();
   await page.reload();await page.getByText('PCで開始').waitFor();
   await page.getByLabel('メッセージ').fill('<b>スマホから</b>');
   await page.getByRole('button',{name:'送信'}).click();
@@ -86,8 +97,5 @@ try {
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0);
   assert.equal(calls,2);assert.deepEqual(errors,[]);
-  await page.locator('summary').click();await page.locator('#remember').uncheck();
-  await page.waitForFunction(()=>!document.getElementById('remember').disabled);
-  assert.equal((await page.context().cookies(origin)).length,0);
-  console.log('Shared mobile chat: history, reply, reconnect, opt-in reload, chart and PNG upload passed');
+  console.log('Device pairing, switching, server restart, reconnect, charts, image upload and previews passed');
 } finally {await browser?.close();service.stop();}

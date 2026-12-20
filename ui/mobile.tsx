@@ -30,3 +30,33 @@ export function retain(ids:string[]){
   for(const [id,value] of cards)if(!ids.includes(id)){value.dispose();cards.delete(id);}
 }
 export async function convert(file:File){return (await screenshot(file,1024*1024)).data;}
+
+// A browser-profile key, not a transferable login URL. The browser owns the private key.
+async function deviceKeys(enroll:boolean){
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+    const open=indexedDB.open('dolphin-mobile-v1',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('device');
+    open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);
+  });
+  try{
+    const stored=await new Promise<CryptoKeyPair|undefined>((resolve,reject)=>{
+      const get=db.transaction('device').objectStore('device').get('pair');
+      get.onsuccess=()=>resolve(get.result);get.onerror=()=>reject(get.error);
+    });
+    if(stored)return stored;
+    if(!enroll)throw Error('端末未登録');
+    const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction('device','readwrite');tx.objectStore('device').add(pair,'pair');
+      tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+    });
+    return pair;
+  }finally{db.close();}
+}
+export async function prove(nonce:string,ticket:string){
+  const keys=await deviceKeys(!!ticket);
+  const bytes=new TextEncoder().encode(`Dolphin Mobile v1|${location.origin}|${nonce}`);
+  const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(value)));
+  const signature=encode(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,bytes));
+  return {type:'prove',ticket,signature,publicKey:encode(await crypto.subtle.exportKey('spki',keys.publicKey))};
+}
