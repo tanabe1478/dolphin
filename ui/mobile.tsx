@@ -60,3 +60,4 @@ export async function prove(nonce:string,ticket:string){
   const signature=encode(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,bytes));
   return {type:'prove',ticket,signature,publicKey:encode(await crypto.subtle.exportKey('spki',keys.publicKey))};
 }
+export {activity} from './MobileActivity.tsx';

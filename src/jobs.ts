@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { configure, defineDoc, defineTool, section, type Conversation, type ConversationId, type EntryId, type Harness, type SubmissionId, type TaskId, type Tx } from '@earendil-works/pi-durable';
 import { int, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
@@ -23,6 +24,11 @@ export type Item = {
   waitReason?: 'decision' | 'permission' | 'connection' | 'external' | 'auth' | 'uncertain';
   log?: { at: number; phase: Phase; note: string; batch: number; conversation?: ConversationId }[];
 };
+// Bind phone controls to the exact checkpoint that was reviewed, also inside the writer transaction.
+export function jobRevision(i:Item) {
+  return createHash('sha256').update(JSON.stringify([i.id,i.bot,i.conversation,i.submission,i.phase,i.batch,i.updated,
+    i.note,i.receipts,i.guidance,i.stop,i.outcome,i.waitReason,i.called,i.pendingCall,i.total,i.mergedInto])).digest('hex');
+}
 export const Inbox = defineDoc<{ items: Item[]; automatic?: string[]; automaticWorkers?: string[]; researchBots?: string[] }>({
   kind: 'dolphin.inbox', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
   initial: () => ({ items: [] }), checkpointWhen: () => true,
@@ -328,13 +334,14 @@ export function jobs(root: Conversation, harness: Harness, getBot: (id: string) 
         await launch(tx, root.id, item, recipient);
       }, ctx);
     },
-    async guide(bot: string, id: string, message: string) {
+    async guide(bot: string, id: string, message: string, expected?:string) {
       const info = await getBot(bot);
       const entry = (await list()).find(i => i.bot === bot && i.id === id);
       const home = await harness.conversation(entry?.origin ?? info.home, ctx);
       if (!home || !message.trim() || message.length > 2000) throw new Error('追加指示は1〜2000文字で入力してください。');
       await root.commit(async tx => {
         const job = (await tx.doc(Inbox, root.id)).items.find(i => i.bot === bot && i.id === id && i.conversation);
+        if (expected && (!job || jobRevision(job)!==expected)) throw Error('仕事が更新されました。');
         if (!job || job.stop || job.outcome && job.phase === 'running' || !['queued', 'running', 'partial', 'retry'].includes(job.phase ?? '') ||
             (job.phase === 'running' && job.submission && !running((await tx.submission(job.submission))?.status))) throw new Error('この仕事は指示を受け付けられません。');
         if ((job.guidance?.length ?? 0) >= 20) throw new Error('追加指示が上限です。一度停止してご確認ください。');
@@ -342,7 +349,7 @@ export function jobs(root: Conversation, harness: Harness, getBot: (id: string) 
         await home.admit(tx, { type: 'write', entry: { kind: 'dolphin.event', data: `仕事への追加指示を記録（次のモデル呼び出しから反映）\n${message.trim()}` } });
       }, ctx);
     },
-    async control(bot: string, id: string, action: 'pause' | 'resume' | 'cancel', decision?: Decision) {
+    async control(bot: string, id: string, action: 'pause' | 'resume' | 'cancel', decision?: Decision, expected?:string) {
       const info = await getBot(bot);
       const entry = (await list()).find(i => i.bot === bot && i.id === id);
       const home = await harness.conversation(entry?.origin ?? info.home, ctx);
@@ -350,6 +357,7 @@ export function jobs(root: Conversation, harness: Harness, getBot: (id: string) 
       const stop = await root.commit(async tx => {
         const items = (await tx.doc(Inbox, root.id)).items;
         const item = items.find(i => i.bot === bot && i.id === id && i.conversation);
+        if (expected && (!item || jobRevision(item)!==expected)) throw Error('仕事が更新されました。');
         if (!item || item.mergedInto || item.stop || item.phase === 'completed' || item.phase === 'cancelled') throw new Error('この仕事は操作できません。');
         if (active(item) && item.submission && !running((await tx.submission(item.submission))?.status)) throw new Error('終了済みです。画面を更新してください。');
         const label = { pause: '一時停止', resume: '再開', cancel: 'キャンセル' }[action];

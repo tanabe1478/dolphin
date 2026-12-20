@@ -1,3 +1,4 @@
+import {activityRequest,type ActivityCard,type ActivityRequest} from './mobileActivity.ts';
 import {verifyPhone,type Device} from './mobileDevice.ts';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -12,6 +13,7 @@ import type { Line } from '../src/activity.ts';
 
 export type Target = { bot:string; thread?:string };
 export type SharedActions = {
+  activity?(input:ActivityRequest,active:()=>boolean):Promise<ActivityCard[]>;
   rooms():Promise<(Target & {label:string})[]>;
   read(target:Target):Promise<{rows:Line[];partial:string;running:boolean;waiting:boolean}>;
   send(target:Target,key:string,text:string,active:()=>boolean,image?:string):Promise<void|'restart'>;
@@ -116,6 +118,28 @@ export async function shareChat(origin:string,target:Target,label:string,actions
       ws.send(JSON.stringify({type:'challenge',nonce}));
       let timeout=setTimeout(()=>ws.terminate(),7000);
       let lastPing=0, image='';
+      const active=()=>!stopped&&phone===ws&&ws.readyState===WebSocket.OPEN;
+      let updating=false,shown:ActivityCard[]=[],until=0;
+      async function activity(input:ActivityRequest){
+        if(!active()||!actions.activity)return;
+        if(updating){publish({type:'activityError',message:'更新中です。少し待ってから再確認してください。'});return;}
+        updating=true;
+        let applied=false;
+        try{
+          if(input.type==='act'){
+            if(Date.now()>=until||!shown.some(card=>card.token===input.token&&card.actions.includes(input.op)))throw Error('stale');
+            shown=[];
+            await actions.activity(input,active);applied=true;
+            if(!active())return;
+          }
+          const cards=await actions.activity({type:'activity'},active);
+          if(!active())return;
+          shown=cards;until=Date.now()+300000;
+          publish({type:'activity',cards,applied});
+        }catch{
+          if(active())publish({type:'activityError',message:applied?'操作を受け付けました。最新の状況を再取得してください。':input.type==='act'?'結果を確認できません。更新してから状態を確認してください。':'読み込めませんでした。更新してください。'});
+        }finally{updating=false;}
+      }
       ws.on('error',()=>ws.terminate());
       ws.on('close',()=>{clearTimeout(timeout);if(phone===ws)phone=undefined;});
       ws.on('message',(bytes,binary)=>{
@@ -138,6 +162,8 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(part.length<4 || image.length+part.length>1398104 || !/^[a-zA-Z0-9+/=]+$/.test(part)){ws.close(4003);return;}
           image+=part;
         } else {
+          const work=activityRequest.safeParse(data);
+          if(work.success && !image && actions.activity){void activity(work.data);return;}
           const choice=select.safeParse(data);
           if(choice.success){
             const next=catalog.get(choice.data.room);

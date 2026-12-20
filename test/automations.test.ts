@@ -1,3 +1,4 @@
+import { mobileActivity } from '../desktop/mobileActivity.ts';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -193,7 +194,11 @@ test('missed schedules for one bot run separately; reporting and notification fl
       const reports = await host.runs('unread');
       expect(reports.map(r => r.label)).toEqual(['成功','保留']);
       expect((await host.runs('notify')).map(r => r.rule)).toEqual(['later']);
-      await host.acknowledgeRun(reports[1].submission);
+      const inbox=await mobileActivity(host,{type:'activity'},()=>true);
+      const early=inbox.find(i=>i.text==='early')!;
+      expect(early).toMatchObject({status:'保留',detail:'【保留】接続待ち',actions:['read']});
+      await mobileActivity(host,{type:'act',token:early.token,op:'read'},()=>true);
+      await expect(mobileActivity(host,{type:'act',token:early.token,op:'read'},()=>true)).rejects.toThrow();
     } finally { await host.close(); }
     host = await open();
     try {

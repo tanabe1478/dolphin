@@ -1,0 +1,15 @@
+#activity nav{display:flex;gap:6px;padding:7px 14px}
+#activity nav button{flex:1;padding:6px;font-size:14px}
+#activity nav [aria-pressed=true]{color:#102530;background:#67e8cc;font-weight:bold}
+.phone-panel :is(#rooms,#log,footer){display:none}
+.phone-panel #activity{display:flex;flex:1;flex-direction:column;min-height:0}
+.phone-feed{overflow:auto;min-height:0;padding:8px 14px 32px;overflow-wrap:anywhere}
+.phone-feed button{margin:4px 6px 4px 0;font-size:14px}
+.phone-feed small,.phone-feed strong{display:block;margin:6px 0}
+.phone-feed strong{color:#67e8cc;font-size:15px}
+.phone-card{border:1px solid #365062;background:#16232f;border-radius:16px;margin:14px 0;padding:14px}
+.phone-card p{white-space:pre-wrap;margin:8px 0;unicode-bidi:plaintext}
+.phone-card details{padding:10px;border-radius:8px;margin:10px 0}
+.phone-card textarea{width:100%}
+.phone-confirm{border-top:1px solid #436077;padding-top:6px}
+.phone-confirm strong{color:#ffd68a}

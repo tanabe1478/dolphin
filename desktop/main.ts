@@ -1,3 +1,4 @@
+import {mobileActivity} from './mobileActivity.ts';
 import { chatControl } from './chatControl.ts';
 import { mobileControl } from './mobileControl.ts';
 import { readScreenshots, thumbnail } from './screenshots.ts';
@@ -110,6 +111,11 @@ async function start() {
     if(!quitting && !win.isDestroyed() && win.webContents.getURL()===url) win.webContents.send('tick','');
   }
   const shared=chatControl(base,{
+    async activity(input,active){
+      const result=await interact(core=>mobileActivity(core,input,()=>active()&&!quitting));
+      if(input.type==='act'&&!quitting){notifyDesktop();setTimeout(poll,100);}
+      return result;
+    },
     rooms:()=>interact(async core=>(await core.list()).flatMap(bot=>[
       {bot:bot.id,label:`${bot.displayName} / ホーム`},
       ...(bot.threads??[]).map(t=>({bot:bot.id,thread:t.key,label:`${bot.displayName} / ${t.title}`})),

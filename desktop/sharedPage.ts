@@ -3,12 +3,12 @@ export const html=`<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="theme-color" content="#16232f"><link rel="manifest" href="/manifest.webmanifest">
 <title>Dolphin Mobile</title><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/chat.css">
 <header><div><small>DOLPHIN · MOBILE</small><h1 id="label">チャット</h1></div><button id="retry">接続中…</button></header>
-<select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select>
+<div id="activity"></div><select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select>
 <main id="log" aria-label="会話履歴"></main><footer><div id="info" role="status"></div>
 <div id="preview" hidden><img alt="送信前の画像"><button id="remove" type="button">削除</button><small>送信するとモデルに共有し、履歴に保存します。</small></div>
 <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <form><button type="button" id="attach" aria-label="画像を添付">＋</button><textarea maxlength="8000" rows="1" aria-label="メッセージ" placeholder="メッセージを入力"></textarea><button id="send" disabled>送信</button></form>
-<small>PC と同じ会話・ツール権限 · 承認画面は PC に表示</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
+<small>PC と同じ会話・ツール権限 · 記憶・仕事の承認は Inbox へ</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
 export const css=`*{box-sizing:border-box}body{margin:auto;background:#111b23;color:#eff5f7;font:16px/1.55 system-ui;display:flex;flex-direction:column;height:100dvh;max-width:720px}
 #rooms{margin:6px 14px;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
 small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12em}main{overflow:auto;flex:1;padding:16px;overflow-wrap:anywhere}
@@ -22,6 +22,10 @@ const el=id=>document.getElementById(id), log=el('log'), draft=document.querySel
 let invite=location.hash.slice(1),ticket='',room='',desired='', socket, timer, retries=0, ready=false, busy=true, pending, error='', suspended=false;
 history.replaceState(null,'','/');
 let image='', converting=false, expired=false;
+const activity=DolphinMobile.activity(el('activity'),value=>{
+  if(!socket||socket.readyState!==1||!ticket)return false;
+  socket.send(JSON.stringify(value));return true;
+});
 const rooms=el('rooms'),drafts=new Map();
 try{desired=localStorage.getItem('dolphin.lastRoom')||'';}catch{}
 function choose(id){
@@ -93,7 +97,7 @@ function render(view){
   if(pending) nodes.push(row('user',pending.text,'あなた · 送信確認中',null,[],pending.image));
   if(view.partial) nodes.push(row('assistant',view.partial,'Dolphin'));
   busy=view.busy||view.waiting;
-  el('info').textContent=error||(view.waiting?'PC での確認待ち':busy?'応答中…':'');
+  el('info').textContent=error||(view.waiting?'Inbox で承認待ち':busy?'応答中…':'');
   nodes.forEach((node,i)=>{
     const old=log.children[i];if(!old)log.append(node);else if(node!==old)old.replaceWith(node);
   });
@@ -103,7 +107,7 @@ function render(view){
   buttons();
 }
 function reset(){
-  clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
+  activity.offline();ticket='';clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
 }
 function lost(ws){
   if(ws!==socket)return;reset();
@@ -131,12 +135,13 @@ function connect(){
     if(ws!==socket)return;
     const data=JSON.parse(e.data);
     if(data==='pong'){heartbeat();return;}
+    if(data.type==='activity'||data.type==='activityError'){activity.receive(data);return;}
     if(data.type==='challenge'){
       DolphinMobile.prove(data.nonce,invite).then(proof=>{if(ws===socket&&ws.readyState===1)ws.send(JSON.stringify(proof));})
         .catch(()=>{if(ws===socket){expired=true;connect();}});return;
     }
     if(data.type==='joined'){
-      invite='';ticket=data.ticket; retries=0; el('retry').textContent='接続済み';heartbeat();return;
+      invite='';ticket=data.ticket;activity.online(); retries=0; el('retry').textContent='接続済み';heartbeat();return;
     }
     if(data.type==='restart'){
       pending=undefined;error='PC に再起動の確認カードを表示しました。';el('info').textContent=error;buttons();return;
@@ -145,6 +150,7 @@ function connect(){
       restore();error=data.text;el('info').textContent=error;buttons();return;
     }
     if(data.type==='view'){
+      activity.waiting(data.waiting);
       if(desired && desired!==data.room && data.rooms.some(r=>r.id===desired)){choose(desired);return;}
       if(room!==data.room){
         if(room){const saved=drafts.get(data.room);draft.value=saved?.text||'';preview(saved?.image||'');error='';}
