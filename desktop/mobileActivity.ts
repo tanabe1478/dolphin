@@ -23,7 +23,7 @@ function proposal(item:Item,entries:Item[],displayName:string):Omit<ActivityCard
   const {bot,text}=item;
   const memory=item.kind==='memory';
   const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
-  const effect=item.parts?[panelNotice(item.parts),...item.parts.map((p,i)=>`${i+1}. ${partLabel(p)}`)].join('\n'):memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
+  const effect=item.parts?[panelNotice(item),...item.parts.map((p,i)=>`${i+1}. ${partLabel(p)}`)].join('\n'):memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
     `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
   return {section:'inbox',title:`${displayName} · ${item.parts?'分担分析':memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
     actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')};

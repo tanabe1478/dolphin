@@ -1,3 +1,4 @@
+import { routePanel } from './analysisRouting.ts';
 import { sourceReader } from './analysisSources.ts';
 import { restartTool, type RequestRestart } from './restart.ts';
 import { runLabel } from './runReport.ts';
@@ -102,7 +103,8 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
     registry.install(mcp.extension);
     const restart = restartTool(mode === 'desktop' ? requestRestart : undefined);
     const manager = automationTool(base, mcp.allowed);
-    const proposals = inboxTool(mode === 'desktop', async name => (await list()).find(b => b.displayName === name)?.id);
+    const proposals = inboxTool(mode === 'desktop', async name => (await list()).find(b => b.displayName === name)?.id,
+      async (id, parts, economy) => routePanel(models, await get(id), parts, economy));
     registry.install(defineExtension({ name: 'dolphin.management', tools: [manager.tool, proposals.tool, restart.tool] }));
     const host = mode === 'interactive' ? undefined : tickHost();
     const storage = await openNodeSqliteStorage(join(base, 'dolphin.sqlite'));
@@ -263,8 +265,9 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           if(!items.some(i=>i.state==='pending'&&!i.autoFor||i.parts&&i.phase==='running'))return [];
           return items.filter(i=>!i.mergedInto&&(i.state==='pending'?!i.autoFor:unfinished(i,i.bot))).map(i=>({
             id:i.id,bot:i.bot,origin:i.origin,at:i.at,text:i.text,kind:i.kind,state:i.state,approvalTask:i.approvalTask,
+            coordinator:i.coordinator?{...i.coordinator}:undefined,
             review:i.review?{focus:i.review.focus,submission:i.review.submission,state:i.review.state}:undefined,
-            parts:i.parts?.map(({focus,state,source,file})=>({focus,state,file,source:source?{...source}:undefined})),submission:i.submission,
+            parts:i.parts?.map(({focus,state,source,file,engine})=>({focus,state,file,engine:engine?{...engine}:undefined,source:source?{...source}:undefined})),submission:i.submission,
             delegateTo:i.delegateTo,delegateName:i.delegateName,research:i.research,requestedBy:i.requestedBy,conversation:i.conversation,phase:i.phase,
           }));
         },ctx);

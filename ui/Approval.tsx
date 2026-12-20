@@ -45,7 +45,7 @@ export function Approval({ item, count, refresh, existing }: { item: Items[numbe
     <b role="status">{item.parts ? 'この内容で分担分析しますか？' : memory ? '長期記憶に追加しますか？' : 'このタスクを開始しますか？'}{count > 1 && `（ほか ${count - 1} 件）`}</b>
     <p>{item.text}</p>
     {item.parts && <ol>{item.parts.map(part => <li key={part.focus}>{partLabel(part)}</li>)}</ol>}
-    <small>{item.parts ? panelNotice(item.parts) : item.delegateTo ? `「${item.delegateName}」に上の依頼を共有し、依頼先のモデル・記憶・MCP権限で実行します。結果はこの会話に戻ります。` : item.research ? '読み取り専用の調査です。外部サービスやコマンドは使いません。' : memory ? '今後の会話でモデルに送信されます。' : 'この Bot に許可済みの外部操作も実行できます。'}</small>
+    <small>{item.parts ? panelNotice(item) : item.delegateTo ? `「${item.delegateName}」に上の依頼を共有し、依頼先のモデル・記憶・MCP権限で実行します。結果はこの会話に戻ります。` : item.research ? '読み取り専用の調査です。外部サービスやコマンドは使いません。' : memory ? '今後の会話でモデルに送信されます。' : 'この Bot に許可済みの外部操作も実行できます。'}</small>
     <div role="alert">{error}</div>
     {!!existing.length && <div>
       <b>未完了のタスクがあります。同じ目的なら新規提案は却下し、「タスク」で既存のタスクを確認してください。</b>

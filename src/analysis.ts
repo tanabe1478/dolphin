@@ -1,3 +1,4 @@
+import type { Engine } from './analysisRouting.ts';
 import { validateSource, type Source } from './analysisSources.ts';
 import { AssistantEntry, configure, type Conversation, type ConversationId, type SubmissionId, type Tx } from '@earendil-works/pi-durable';
 import type { Item, JobBot } from './jobs.ts';
@@ -5,7 +6,7 @@ import type { Item, JobBot } from './jobs.ts';
 // One durable job, one isolated conversation per perspective, then a separate synthesis turn.
 // No cwd (identity/memory), inherited history, workspace, job tools or recursive dispatch.
 export type Part = {
-  focus: string; file?: string; source?: Source; reading?: boolean; conversation?: ConversationId; submission?: SubmissionId;
+  focus: string; engine?: Engine; tokens?: number; file?: string; source?: Source; reading?: boolean; conversation?: ConversationId; submission?: SubmissionId;
   state?: 'done' | 'blocked' | 'failed' | 'unverified'; result?: string;
 };
 export function plan(values: string[], sources?: Source[], files?: string[]): Part[] {
@@ -28,16 +29,24 @@ export function plan(values: string[], sources?: Source[], files?: string[]): Pa
 }
 export async function createPanel(tx: Tx, item: Item, bot: JobBot) {
   if (!item.parts || !item.research || item.kind !== 'worker' || item.requestedBy || item.delegateTo || item.teamId) throw Error('分担分析の対象が不正です。');
-  const isolated = async () => {
+  const owner = item.coordinator ?? bot;
+  if (owner.provider !== bot.provider || owner.modelId !== bot.modelId || owner.effort !== bot.effort)
+    throw Error('提案時とモデル設定が異なります。元の設定に戻すか新たに依頼してください。');
+  delete item.panelTokens;
+  const isolated = async (model: Engine = owner) => {
     const { id } = await tx.createConversation({ ownership: { kind: 'ownerless' } });
-    await configure(tx, id, { model: { provider: bot.provider, modelId: bot.modelId }, thinkingLevel: bot.effort ?? null, tools: [] });
+    await configure(tx, id, { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: model.effort ?? null, tools: [] });
     return id;
   };
   // A user-initiated resume starts a new round. No report from a prior round can satisfy it.
   const parts = plan(item.parts.map(p => p.focus), item.parts.flatMap(p => p.source ? [{ ...p.source }] : []),
     item.review ? item.parts.map(p => p.file ?? '') : undefined);
   if (item.review) item.review = { focus: '独立レビュー', conversation: await isolated() };
-  for (const part of parts) part.conversation = await isolated();
+  for (const [index, part] of parts.entries()) {
+    const selected = item.parts[index].engine;
+    if (selected) part.engine = { ...selected };
+    part.conversation = await isolated(part.engine);
+  }
   item.parts = parts;
   return isolated();
 }
@@ -78,17 +87,19 @@ export async function combine(tx: Tx, item: Item, worker: Conversation) {
   }
   item.updated = Date.now();
 }
-async function readPart(tx: Tx, submission: SubmissionId, limit: number): Promise<Pick<Part, 'state' | 'result'> | undefined> {
+async function readPart(tx: Tx, submission: SubmissionId, limit: number): Promise<Pick<Part, 'state' | 'result' | 'tokens'> | undefined> {
   const record = await tx.submission(submission);
   if (record?.status === 'placed' || record?.status === 'queued') return;
   if (record?.type !== 'input' || record.status !== 'done') return { state: 'failed', result: '応答を取得できませんでした。' };
   const answer = await tx.entry(AssistantEntry, record.answer);
   const text = answer?.model?.flatMap(m => m.role === 'assistant' ? m.content.flatMap(c => c.type === 'text' ? [c.text] : []) : []).join('').trim() ?? '';
+  const tokens = answer?.model?.reduce((n,m) => n + (m.role === 'assistant' ? m.usage.totalTokens : 0), 0);
+  const usage = tokens && Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {};
   const truncated = answer?.model?.some(m => m.role === 'assistant' && m.stopReason !== 'stop');
   const match = /^(OK|BLOCKED)[ \t]*\r?\n([\s\S]+)$/u.exec(text);
   const body = match?.[2] || text;
-  if (truncated || !match || !body || body.length > limit) return { state: 'unverified', result: body.length > limit ? body.slice(0, limit) + '…（省略）' : body || '本文なし' };
-  return { state: match[1] === 'OK' ? 'done' : 'blocked', result: body };
+  if (truncated || !match || !body || body.length > limit) return { ...usage, state: 'unverified', result: body.length > limit ? body.slice(0, limit) + '…（省略）' : body || '本文なし' };
+  return { ...usage, state: match[1] === 'OK' ? 'done' : 'blocked', result: body };
 }
 // Also project pending reports onto a detached copy for progress while siblings are still running.
 export async function collectParts(tx: Tx, parts: Part[], stopped: boolean) {
@@ -119,6 +130,8 @@ export async function settlePanel(tx: Tx, item: Item) {
   const combined = item.submission ? await readPart(tx, item.submission, 12000) : undefined;
   if (item.submission && !combined) return;
   if (item.stop) return { phase: item.stop, text: item.stop === 'paused' ? '分担分析を一時停止しました。' : '分担分析をキャンセルしました。' };
+  const total = [...parts, item.review, combined].reduce((n,p)=>n+(p?.tokens??0),0);
+  if (total) item.panelTokens = total;
   const missing = [...parts, ...(item.review ? [item.review] : [])].filter(p => p.state !== 'done');
   const phase = parts.every(p => p.state === 'failed') || combined?.state === 'failed' ? 'failed' :
     missing.length || combined?.state === 'blocked' ? 'blocked' : combined?.state === 'done' ? 'completed' : 'unverified';
