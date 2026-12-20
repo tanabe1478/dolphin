@@ -229,7 +229,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await bindChat(id, home);
         return key;
       },
-      async timeline(id: string, thread?: string) { return timeline(harness, chatHome(await get(id), thread)); },
+      async timeline(id: string, thread?: string, preview?: (data:string) => string) { return timeline(harness, chatHome(await get(id), thread), false, preview); },
       async operationDetail(bot: string, operation: string, source: { thread?: string } | { job: string; batch?: number }) {
         const conversation = 'job' in source ? await jobConversation(bot, source.job, source.batch) : chatHome(await get(bot), source.thread);
         return operationDetail(harness, conversation, operation);
@@ -430,21 +430,26 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (!fact.trim() || /[\r\n]/.test(fact)) throw new Error('記憶は1行で指定してください。');
         await addFact(folder(base, id), fact, 'cli');
       },
-      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void, delivery: 'steer' | 'followUp' = 'followUp', thread?: string) {
+      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void, delivery: 'steer' | 'followUp' = 'followUp', thread?: string, images: string[] = []) {
         const bot = await get(id);
         const chat = await harness.conversation(chatHome(bot, thread), ctx);
         if (!chat) throw new Error('Home Chatが見つかりません。');
         if (mode === 'tick' || /^(timer|auto):/.test(requestId)) throw new Error('予約用の実行モード・IDは使用できません。');
-        if (!text.trim() || !requestId.trim()) throw new Error('入力とリクエストIDは必須です。');
+        if ((!text.trim() && !images.length) || !requestId.trim()) throw new Error('入力とリクエストIDは必須です。');
         const model = models.getModel(bot.provider, bot.modelId);
         if (!model) throw new Error(`未対応のモデル: ${bot.provider}/${bot.modelId}`);
+        if (images.length && !model.input.includes('image')) throw new Error('画像に対応したモデルを選択してください。');
         if (!await models.getAuth(model)) throw new Error(`認証が必要です。Pi で /login ${bot.provider} を実行してください。`);
         await identity(folder(base, id));
         await prepare();
         desktopRunning = true;
         arm(harness.wake().at);
         harness.resume();
-        const submission = await chat.submit({ type: 'input', content: text, requestId, whenBusy: delivery,
+        const content = !images.length ? text : [
+          ...(text ? [{ type: 'text' as const, text }] : []),
+          ...images.map(data => ({ type: 'image' as const, mimeType: 'image/png', data })),
+        ];
+        const submission = await chat.submit({ type: 'input', content, requestId, whenBusy: delivery,
           ...(delivery === 'steer' ? { whenIdle: 'reject' as const } : {}) }, ctx);
         // Release the desktop IPC call and SQLite lease while a durable proposal sleeps.
         const parked = Promise.withResolvers<undefined>();

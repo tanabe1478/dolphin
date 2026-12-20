@@ -1,3 +1,5 @@
+import { maxImages } from '../src/screenshots.ts';
+import { screenshot, Screenshots, type Shot } from './Screenshots.tsx';
 import { RunReports, type Runs } from './RunReports.tsx';
 import { MiniLibrary, Revise } from './MiniApp.tsx';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -94,6 +96,25 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
   setActive: (id: string, active: boolean) => void;
 }) {
   const [draft, edit] = useState('');
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [pasting, setPasting] = useState(false);
+  const draftVersion = useRef(0);
+  function paste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    if (target) { setError('画像は通常チャットで送信してください。'); return; }
+    if (changing || pasting) { setError('処理中です。もう一度貼り付けてください。'); return; }
+    if (shots.length + files.length > maxImages) { setError(`画像は一度に${maxImages}枚までです。`); return; }
+    draftVersion.current++;
+    setError(''); setPasting(true);
+    void (async () => {
+      const added: Shot[] = [];
+      for (const file of files) added.push(await screenshot(file));
+      setShots(old => [...old,...added]);
+    })().catch(e => setError(e instanceof Error && e.name === 'Error' ? e.message : '画像を読み込めませんでした。'))
+      .finally(() => setPasting(false));
+  }
   const [pending, setPending] = useState(0);
   const [progress, setProgress] = useState<Progress>();
   const [feed, setFeed] = useState<Awaited<ReturnType<Bridge['timeline']>>>();
@@ -178,9 +199,11 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
     catch (e) { setError(String(e)); }
     finally { setChanging(false); }
   }
+  const canSend = !changing && !pasting && (!!draft.trim() || shots.length > 0);
   async function send(delivery: 'steer' | 'followUp') {
     const text = draft.trim();
-    if (!text || changing) return;
+    if (!canSend) return;
+    if (target && shots.length) { setError('画像は通常チャットで送信してください。'); return; }
     follow.current = true; setError(''); setNotice(''); setChoice([]);
     if (target && !directJob) {
       setTarget(''); setError('対象の仕事の状態が変わったため、送信していません。宛先を確認してください。'); return;
@@ -196,7 +219,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
     }
     // Explicit, standalone commands only. Never let model output or a tool response operate this control.
     const command = /^(?:では|じゃあ|それでは)?[、\s]*(?:仕事を|作業を)?(再開|一時停止|キャンセル)(?:して(?:ください)?)?[。！!]?$/u.exec(text)?.[1];
-    if (command && jobs.length && !busy) {
+    if (!shots.length && command && jobs.length && !busy) {
       const action = command === '再開' ? 'resume' : command === '一時停止' ? 'pause' : 'cancel';
       const candidates = jobs.filter(i => action === 'resume' ? ['paused','blocked','failed','unverified'].includes(i.status) : ['partial','running','retry','queued'].includes(i.status));
       if (action === 'cancel') { showJobs(); return; }
@@ -206,10 +229,15 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       setNotice('対象の仕事を特定できません。チャットの履歴で状態を確認してください。'); return;
     }
     if (!busy) setHandoff(null);
-    edit(''); setPending(n => n + 1);
+    const sentVersion = ++draftVersion.current;
+    edit(''); setShots([]); setPending(n => n + 1);
     if (busy) setNotice(delivery === 'steer' ? '現在の応答に追加指示を送信中です。' : '次の応答として順番待ちです。');
-    try { await api.chat(bot.id, text, setProgress, delivery, thread?.key); }
+    try { await api.chat(bot.id, text, setProgress, delivery, thread?.key, shots.map(s => s.data)); }
     catch (e) {
+      if (shots.length && draftVersion.current === sentVersion && /画像に対応したモデル|認証が必要|ConversationIdle|is idle/.test(String(e))) {
+        setShots(shots);
+        edit(current => current || text);
+      }
       if (delivery === 'steer' && /ConversationIdle|is idle/.test(String(e))) {
         edit(old => old || text); setError('応答がすでに終了したため、追加指示は送信されませんでした。');
       } else setError(String(e));
@@ -224,8 +252,8 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
   const history = feed?.rows ?? [];
   // A completed tool preamble can enter history while the same turn is still generating.
   const rows = busy || (settling && partial && !saved) ? [...history, null] : history;
-  const revise = busy || approval || changing || target || draft ? undefined : (text: string) => {
-    edit(text);
+  const revise = busy || shots.length || pasting || approval || changing || target || draft ? undefined : (text: string) => {
+    draftVersion.current++; edit(text);
     requestAnimationFrame(() => { const input = document.querySelector<HTMLTextAreaElement>('#message'); input?.focus(); input?.setSelectionRange(text.length,text.length); });
   };
   return <div className="desk"><div className="thread">
@@ -254,7 +282,8 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls} bot={bot.id} source={{ thread: thread?.key }}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={replyKeys.get(m.id) ?? (saved === m ? handoff?.key : m.id)} bot={m.role === 'user' ? undefined : bot} at={m.at}>
-          {m.role === 'user' ? <p>{m.text}</p> : <MarkdownText>{m.text}</MarkdownText>}
+          {m.role === 'user' ? <>{m.images?.map((url,i) => <img key={i} className="sent-shot" src={url} loading="lazy" alt={`送信した画像 ${i+1}`}/>)}
+            {m.text && <p>{m.text}</p>}</> : <MarkdownText>{m.text}</MarkdownText>}
           {m.job && m.batch && <BatchTrace bot={bot.id} job={m.job} batch={m.batch}/>}
         </Message>;
       })}
@@ -273,20 +302,22 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         (i.bot === bot.id || i.requestedBy === bot.id || (approval.delegateTo && (i.bot === approval.delegateTo || i.requestedBy === approval.delegateTo))))}/>}
     <form className="chat" hidden={!!approval} method="post" onSubmit={e => { e.preventDefault(); void send(busy && !directJob ? 'steer' : 'followUp'); }}>
       {target && <button type="button" className="destination" onClick={() => setTarget('')}>宛先：{directJob ? job.text.slice(0, 32) : '状態が変わりました'} · 通常チャットに戻る ×</button>}
-      <textarea id="message" name="message" rows={1} required aria-label="メッセージ" aria-keyshortcuts="Control+Enter" placeholder={directJob ? 'この仕事に追加指示…' : 'メッセージを入力…    Ctrl + Enter で送信'} value={draft} readOnly={changing} onChange={e => edit(e.target.value)} onKeyDown={e => {
+      {!!shots.length && <Screenshots shots={shots} remove={id => setShots(old => old.filter(s => s.id !== id))}/>}
+      {pasting && <small role="status">画像を準備中…</small>}
+      <textarea id="message" name="message" rows={1} required={!shots.length} onPaste={paste} aria-label="メッセージ" aria-keyshortcuts="Control+Enter" placeholder={directJob ? 'この仕事に追加指示…' : 'メッセージを入力…    Ctrl + V で画像を貼り付け'} value={draft} readOnly={changing} onChange={e => { draftVersion.current++; edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}/>
       <div className="compose-tools"><ModelPicker bot={bot.id} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
         {!busy && !directJob && <Revise.Provider value={revise}><MiniLibrary/></Revise.Provider>}
         {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
-        {job && top === job && !target && !busy && !job.stop && <button className="guide-target" type="button" onClick={() => {
+        {job && top === job && !target && !busy && !job.stop && <button className="guide-target" disabled={pasting || !!shots.length} type="button" onClick={() => {
           setTarget(job.id); document.getElementById('message')?.focus();
         }}>仕事に指示</button>}
         {busy && !directJob && <>
         <button type="button" className="danger" onClick={() => api.stopChat(bot.id, thread?.key).catch(e => setError(String(e)))}>応答を停止</button>{' '}
-        <button type="button" disabled={!draft.trim()} onClick={() => void send('followUp')}>次に送る</button>
+        <button type="button" disabled={!canSend} onClick={() => void send('followUp')}>次に送る</button>
       </>}</div>
-      <button type="submit" disabled={changing || !draft.trim()}>{directJob ? '仕事に指示' : busy ? '追加指示 ↑' : '送信 ↑'}</button>
+      <button type="submit" disabled={!canSend}>{directJob ? '仕事に指示' : busy ? '追加指示 ↑' : '送信 ↑'}</button>
     </form>
     </div>
     {activity && <aside aria-label="活動" className="activity">
@@ -298,7 +329,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       {job?.status === 'running' && <Operations key={job.id} calls={trace} bot={bot.id} source={{ job: job.id }}/>}
       {outgoing.map(i => <button type="button" key={i.id} onClick={() => showOwner(i.bot)}>依頼先：{bots.find(b => b.id === i.bot)?.displayName} · {i.text.slice(0, 30)}</button>)}
       <Jobs bot={bot.id} bots={bots} items={items} refresh={refresh} trace={(i, batch) => <BatchTrace bot={bot.id} job={i.id} batch={batch}/>}
-        onGuide={id => { setTarget(id); setActivity(false); document.getElementById('message')?.focus(); }}/>
+        onGuide={id => { if (shots.length || pasting) { setError('先に画像を送信または削除してください。'); return; } setTarget(id); setActivity(false); document.getElementById('message')?.focus(); }}/>
       <details><summary>自動実行</summary><Rules bot={bot.id} revision={revision}/></details>
     </aside>}
   </div>;

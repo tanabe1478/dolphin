@@ -45,6 +45,28 @@ try {
     await restartCard.getByRole('button', { name: 'Dolphin を再起動' }).waitFor();
     await restartCard.getByRole('button', { name: 'キャンセル' }).click();
     await restartCard.waitFor({ state: 'detached' });
+    // Synthetic paste: leave the real system clipboard untouched.
+    const pasteShot = () => page.getByLabel('メッセージ').evaluate(async field => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 3000; canvas.height = 300;
+      canvas.getContext('2d').fillRect(0,0,3000,300);
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([await new Promise(resolve => canvas.toBlob(resolve))], 'shot.png', {type:'image/png'}));
+      field.dispatchEvent(new ClipboardEvent('paste',{ bubbles:true, cancelable:true, clipboardData:transfer }));
+    });
+    await pasteShot();
+    const shotPreview = page.getByAltText('添付画像 1');
+    await shotPreview.waitFor();
+    assert.equal(await shotPreview.evaluate(async el => { await el.decode(); return el.naturalWidth; }),2560);
+    assert.ok(await page.getByRole('button',{name:'送信 ↑'}).isEnabled());
+    const shotPng = (await shotPreview.getAttribute('src')).split(',')[1];
+    const checkShot = value => page.evaluate(async data => {
+      try { await window.dolphin.chat('missing-bot','',()=>{},'followUp',undefined,[data]); } catch (e) { return String(e); }
+    },value);
+    assert.match(await checkShot('not-a-png'),/画像を読み込めません/);
+    assert.match(await checkShot(shotPng),/Botが見つかりません/);
+    await page.getByRole('button',{name:'画像 1 を削除'}).click();
+    await shotPreview.waitFor({state:'detached'});
     await page.getByLabel('メッセージ').fill('こんにちは');
     const switcher = page.locator('.model-trigger');
     await switcher.click();
@@ -347,7 +369,11 @@ try {
         '<button key="add" onClick={()=>set(n+1)}>追加する</button>',
         '<progress value={n} max={10}/>',
       ].join('\n');
-      ipcMain.handle('chat', async (event, target, message, request) => {
+      let sentImage;
+      ipcMain.handle('chat', async (event, target, message, request, delivery, thread, images) => {
+        if (target === id && message === '' && images?.length === 1 && images[0].startsWith('iVBOR')) {
+          sentImage = 'data:image/png;base64,'+images[0]; return 'received';
+        }
         if (target === id && message === '時間のかかる作業') return delayed;
         if (target !== 'second') throw new Error('unexpected proposal');
         event.sender.send('progress', request, { text: partial, tools: [] });
@@ -356,6 +382,7 @@ try {
       });
       ipcMain.handle('stopChat', () => release('停止'));
       ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
+        ...(sentImage ? [{ id:'screenshot', role:'user', text:'', images:[sentImage] }] : []),
         { id: '1', role: 'tools', calls: [
           { id: 'tool', state: 'ok', name: 'bash', input: 'command: •••', ms: 150, result: '応答 13 文字' },
           { id: 'failed', state: 'error', name: 'bash', input: 'command: •••', result: 'エラー' },
@@ -396,6 +423,12 @@ try {
     await page.getByLabel('メッセージ').fill('では再開して');
     await page.getByRole('button', { name: '送信 ↑' }).click();
     await page.getByText('既存の仕事を再開済み').waitFor();
+    await page.getByLabel('メッセージ').fill('');
+    await pasteShot();
+    await shotPreview.waitFor();
+    await page.getByLabel('メッセージ').press('Control+Enter');
+    await page.getByAltText('送信した画像 1').waitFor();
+    await shotPreview.waitFor({ state:'detached' });
     await page.getByLabel('メッセージ').fill('時間のかかる作業');
     await page.getByRole('button', { name: '送信 ↑' }).click();
     await page.getByRole('button', { name: '応答を停止' }).waitFor();

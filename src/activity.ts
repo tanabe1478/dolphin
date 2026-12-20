@@ -5,7 +5,7 @@ export type Operation = {
   id: string; name: string; server?: string; input: string; result?: string;
   state: 'running' | 'ok' | 'error' | 'unknown'; ms?: number;
 };
-export type Line = { id: string; at?: number; role: 'user' | 'assistant' | 'event' | 'tools'; text: string; calls?: Operation[]; job?: string; batch?: number };
+export type Line = { images?: string[]; id: string; at?: number; role: 'user' | 'assistant' | 'event' | 'tools'; text: string; calls?: Operation[]; job?: string; batch?: number };
 const object = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
 const symbol = (x: unknown) => typeof x === 'string' && /^[\w.:-]{1,100}$/.test(x) ? x : undefined;
 
@@ -58,7 +58,7 @@ function outputSummary(text: string) {
   return `応答 ${text.length.toLocaleString('ja-JP')} 文字`;
 }
 
-export async function timeline(harness: Harness, id: ConversationId, toolsOnly = false) {
+export async function timeline(harness: Harness, id: ConversationId, toolsOnly = false, preview?: (data:string) => string) {
   const conversation = await harness.conversation(id, ctx);
   if (!conversation) throw new Error('会話が見つかりません。');
   const page = await conversation.entries({ order: 'descending' }, 200, undefined, ctx);
@@ -90,7 +90,10 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
       }
       if (message.role !== 'assistant' && message.role !== 'user') continue;
       const text = typeof message.content === 'string' ? message.content : message.content.map(c => c.type === 'text' ? c.text : '').join('');
-      if (!toolsOnly && text) rows.push({ id: `${key}:text`, role: message.role, text, at: message.timestamp });
+      const images = !toolsOnly && message.role === 'user' && typeof message.content !== 'string'
+        ? message.content.flatMap(p => p.type === 'image' && p.mimeType === 'image/png' ? [preview ? preview(p.data) : `data:image/png;base64,${p.data}`] : []) : [];
+      if (!toolsOnly && (text || images.length)) rows.push({ id: `${key}:text`, role: message.role, text, at: message.timestamp,
+        ...(images.length ? { images } : {}) });
       if (message.role !== 'assistant') continue;
       for (const part of message.content) {
         if (part.type !== 'toolCall') continue;
@@ -106,7 +109,8 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
     }
   }
   const pending = toolsOnly ? [] : (await harness.snapshot(InboxDoc, id, ctx))?.items.flatMap(i =>
-    i.mode !== 'write' && typeof i.content === 'string' ? [{ id: i.id, mode: i.mode, text: i.content }] : []) ?? [];
+    i.mode === 'write' ? [] : [{ id: i.id, mode: i.mode, text: typeof i.content === 'string' ? i.content :
+      i.content.map(p => p.type === 'text' ? p.text : '［画像］').join(' ') }]) ?? [];
   return { rows, pending, waiting: live?.tools?.some(t => t.name === 'propose' && t.status === 'sleeping') ?? false, running: !!live?.run, retryAt: live?.generation?.retry?.at,
     partial: live?.generation?.message?.content.map(p => p.type === 'text' ? p.text : '').join('') ?? '' };
 }

@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'checkLinear' | 'acknowledgeRun' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'checkLinear' | 'acknowledgeRun' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
   minis(action: 'list'|'save'|'remove', input?: string | import('../src/mini.ts').Mini): Promise<import('../src/mini.ts').Entry[]>;
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
@@ -19,8 +19,9 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   changeToolRule(...args: Parameters<Core['changeToolRule']>): Promise<boolean>;
   startTeam(plan: Parameters<Core['startTeam']>[0]): Promise<boolean>;
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
-  chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string): Promise<string>;
+  chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string, images?: string[]): Promise<string>;
   models(): Promise<string[]>;
+  timeline(bot: string, thread?: string): ReturnType<Core['timeline']>;
   runs(only?: 'all'|'unread'): ReturnType<Core['runs']>;
   onOpenInbox(callback: () => void): () => void;
   onRestartOffer(callback: (card: import('./restart.ts').Offer) => void): () => void;
@@ -67,11 +68,11 @@ const bridge: Bridge = {
   rules: id => ipcRenderer.invoke('rules', id),
   setEnabled: (id, rule, enabled) => ipcRenderer.invoke('setEnabled', id, rule, enabled),
   mcpTools: id => ipcRenderer.invoke('mcpTools', id),
-  async chat(id, message, onProgress, delivery = 'followUp', thread) {
+  async chat(id, message, onProgress, delivery = 'followUp', thread, images) {
     const request = crypto.randomUUID();
     const listener = (_: unknown, key: string, value: Progress) => { if (key === request) onProgress(value); };
     ipcRenderer.on('progress', listener);
-    try { return await ipcRenderer.invoke('chat', id, message, request, delivery, thread); }
+    try { return await ipcRenderer.invoke('chat', id, message, request, delivery, thread, images); }
     finally { ipcRenderer.removeListener('progress', listener); }
   },
   runs: only => ipcRenderer.invoke('runs', only),

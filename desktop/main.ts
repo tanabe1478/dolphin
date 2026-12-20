@@ -1,3 +1,4 @@
+import { readScreenshots, thumbnail } from './screenshots.ts';
 import { restartGate } from './restart.ts';
 import { miniStore } from './miniStore.ts';
 import { avatar, chooseAvatar, saveAvatar } from './avatar.ts';
@@ -157,7 +158,7 @@ async function start() {
       setTimeout(poll, 50);
     },
     createThread: (bot: unknown, title: unknown) => interact(core => core.createThread(id.parse(bot), text.max(80).parse(title))),
-    timeline: (bot: unknown, thread: unknown) => interact(core => core.timeline(id.parse(bot), z.uuid().optional().parse(thread))),
+    timeline: (bot: unknown, thread: unknown) => interact(core => core.timeline(id.parse(bot), z.uuid().optional().parse(thread), thumbnail)),
     operationDetail: (bot: unknown, operation: unknown, source: unknown) => interact(core => core.operationDetail(
       id.parse(bot), z.string().min(1).max(1024).parse(operation), z.union([
         z.strictObject({ thread: z.uuid().optional() }),
@@ -252,17 +253,18 @@ async function start() {
     setEnabled: (bot: unknown, rule: unknown, enabled: unknown) => useCore(core =>
       core.setEnabled(id.parse(bot), z.string().max(64).parse(rule), z.boolean().parse(enabled))),
     mcpTools: (bot: unknown) => useCore(core => core.mcpTools(id.parse(bot))),
-    chat: async (bot: unknown, message: unknown, request: unknown, delivery: unknown, thread: unknown) => {
+    chat: async (bot: unknown, message: unknown, request: unknown, delivery: unknown, thread: unknown, attachments: unknown) => {
+      const images = readScreenshots(attachments);
       const key = z.uuid().parse(request);
       const target = id.parse(bot), room = z.uuid().optional().parse(thread);
       const answer = await restart.chat(target, room, async requestId => {
-        if (message === '/restart') {
+        if (!images.length && message === '/restart') {
           if (!restart.offer('restart', requestId)) throw new Error('すでに再起動の確認待ちです。');
           return '';
         }
-        return interact(core => core.chat(target, text.parse(message), requestId, progress => {
+        return interact(core => core.chat(target, (images.length ? z.string().trim().max(64000) : text).parse(message), requestId, progress => {
           if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
-        }, z.enum(['followUp', 'steer']).parse(delivery), room), true);
+        }, z.enum(['followUp', 'steer']).parse(delivery), room, images), true);
       });
       if (answer) setTimeout(poll, 200);
       return answer;
