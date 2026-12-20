@@ -99,6 +99,11 @@ try {
     await page.getByRole('button', { name: 'アプリ設定' }).click();
     await page.getByText('Dolphin Mobile · 接続テスト').waitFor();
     assert.equal(await page.evaluate(async () => (await window.dolphin.mobile({action:'state'})).state),undefined);
+    await page.getByLabel('接続テスト用 HTTPS アドレス').fill('https://pc.demo-test.ts.net');
+    await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});});
+    await page.getByText('通信テストを開始').click();
+    assert.equal(await page.evaluate(async () => (await window.dolphin.mobile({action:'state'})).probe),undefined);
+    await page.getByText('パスキー認証のテスト（任意）').click();
     await page.getByLabel('PC の HTTPS アドレス').fill('https://pc.demo-test.ts.net');
     await page.getByLabel('Tailscale ログイン名').fill('test@example.invalid');
     await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});});

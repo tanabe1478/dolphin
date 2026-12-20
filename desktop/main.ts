@@ -100,7 +100,7 @@ async function start() {
   });
   const mobile = mobileControl(base, async detail => {
     if (quitting || win.isDestroyed()) return false;
-    const answer = await dialog.showMessageBox(win, { type:'question', title:'Dolphin Mobile', message:'モバイル認証の確認',
+    const answer = await dialog.showMessageBox(win, { type:'question', title:'Dolphin Mobile', message:'モバイル接続の確認',
       detail, buttons:['キャンセル','許可'], defaultId:0, cancelId:0 });
     return !quitting && answer.response === 1;
   });

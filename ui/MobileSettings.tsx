@@ -3,6 +3,7 @@ import type { MobileCommand } from '../desktop/mobileControl.ts';
 const api=window.dolphin;
 export function MobileSettings() {
   const [state,setState]=useState<Awaited<ReturnType<typeof api.mobile>>['state']>();
+  const [probe,setProbe]=useState<Awaited<ReturnType<typeof api.mobile>>['probe']>();
   const [origin,setOrigin]=useState('');
   const [login,setLogin]=useState('');
   const [qr,setQR]=useState('');
@@ -15,20 +16,33 @@ export function MobileSettings() {
     if(command.action!=='state') {setBusy(true);setError('');}
     try {
       const result=await api.mobile(command);
-      setState(result.state);
+      setState(result.state);setProbe(result.probe);
       setQR(old=>result.state?.inviting ? result.qr ?? old : '');
     } catch(e) {setError(String(e));}
     finally {active.current=false;setBusy(false);}
   }
   useEffect(()=>{ void run({action:'state'}); },[]);
   useEffect(()=>{
-    if(!state) return;
+    if(!state && !probe) return;
     const timer=setInterval(()=>void run({action:'state'}),2000);
     return ()=>clearInterval(timer);
-  },[!!state]);
+  },[!!state,!!probe]);
   const pending=state?.pending;
   return <div className="mobile-settings">
     <h2>Dolphin Mobile · 接続テスト</h2>
+    {!state && <>
+      <p>ログイン不要。通信状態だけを確認します。専用の Tailscale Serve から 127.0.0.1:47632 への転送が必要です。</p>
+      {probe ? <>
+        <p>{probe.origin}</p><img src={probe.qr} alt="接続テスト用QRコード"/>
+        <p role="status">接続 {probe.connections} 台 · 応答 {probe.replies} 回 · 最終応答 {probe.last ? new Date(probe.last).toLocaleTimeString() : 'なし'}</p>
+        <p>停止前に専用の Serve 転送を解除してください。</p>
+        <button disabled={busy} onClick={()=>void run({action:'stop'})}>通信テストを停止</button>
+      </> : <form onSubmit={e=>{e.preventDefault();void run({action:'probe',origin:origin.trim().replace(/\/$/,'')});}}>
+        <label>接続テスト用 HTTPS アドレス<input required type="url" placeholder="https://pc.example.ts.net" value={origin} onChange={e=>setOrigin(e.target.value)}/></label>
+        <button disabled={busy}>通信テストを開始</button>
+      </form>}
+    </>}
+    {!probe && <details open={!!state}><summary>パスキー認証のテスト（任意）</summary>
     <p>パスキー認証のみ。会話やファイルは共有しません。専用の Tailscale Serve 接続先が必要です。</p>
     {!state ? <form onSubmit={e=>{e.preventDefault();void run({action:'start',config:{origin:origin.trim(),login:login.trim()}});}}>
       <label>PC の HTTPS アドレス<input required type="url" placeholder="https://pc.example.ts.net" value={origin} onChange={e=>setOrigin(e.target.value)}/></label>
@@ -47,6 +61,7 @@ export function MobileSettings() {
       {state.devices.map(d=><p key={d.id}>{new Date(d.created).toLocaleString()} · {d.id.slice(0,8)}{' '}
         <button className="danger" disabled={busy} onClick={()=>void run({action:'revoke',id:d.id})}>登録解除</button></p>)}
     </>}
+    </details>}
     <div role="alert">{error}</div>
   </div>;
 }
