@@ -15,6 +15,9 @@
       "dist/desktop/**",
       "dist/src/**",
       "dist/ui/**",
+      "dist/mobile/**",
+      "assets/icon/dolphin-192.png",
+      "assets/icon/dolphin-512.png",
       "package.json"
     ],
     "npmRebuild": false,
@@ -34,7 +37,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.desktop.json && vite build ui --base ./ --outDir ../dist/ui --emptyOutDir",
+    "build": "node scripts/build-mobile.mjs && tsc -p tsconfig.desktop.json && vite build ui --base ./ --outDir ../dist/ui --emptyOutDir",
     "icon": "electron scripts/build-icon.cjs",
     "installer": "npm run build && electron-builder --win nsis --x64 --publish never",
     "start": "npm run build && electron dist/desktop/entry.cjs",

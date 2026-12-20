@@ -117,9 +117,9 @@ async function start() {
       return `${bot.displayName} / ${thread?.title ?? 'ホーム'}`;
     }),
     read:target=>interact(core=>core.timeline(target.bot,target.thread,()=>'')),
-    async send(target,key,message,active){
-      await sendChat(target.bot,target.thread,message,key,[],'followUp',active);
-      if(message==='/restart')return 'restart' as const;
+    async send(target,key,message,active,image){
+      await sendChat(target.bot,target.thread,message,key,image?readScreenshots([image]):[],'followUp',active);
+      if(!image && message==='/restart')return 'restart' as const;
     },
   },confirmMobile);
   // Both clients enter the same durable chat and the same tool/approval pipeline.

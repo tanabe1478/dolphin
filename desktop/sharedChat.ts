@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -11,23 +13,44 @@ export type Target = { bot:string; thread?:string };
 export type SharedActions = {
   label(target:Target): Promise<string>;
   read(target:Target):Promise<{rows:Line[];partial:string;running:boolean;waiting:boolean}>;
-  send(target:Target,key:string,text:string,active:()=>boolean):Promise<void|'restart'>;
+  send(target:Target,key:string,text:string,active:()=>boolean,image?:string):Promise<void|'restart'>;
 };
 const key = () => randomBytes(32).toString('base64url');
-const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),text:z.string().trim().min(1).max(8000) });
-const login = z.strictObject({type:z.literal('join'),ticket:z.string().length(43)});
+const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),text:z.string().trim().max(8000),image:z.boolean().optional() });
+const login = z.strictObject({type:z.literal('join'),ticket:z.union([z.string().length(43),z.literal('')])});
 
 // Only the PC selects the conversation. Never accept a remote bot, thread or IPC method.
 export async function shareChat(origin:string,target:Target,label:string,actions:SharedActions,port=47633) {
   const host=new URL(probeOrigin.parse(origin)).host;
+  const root=resolve(import.meta.dirname,import.meta.filename.endsWith('.ts')?'..':'../..');
+  const files=new Map<string,[string,string]>([
+    ['/mobile.js',['text/javascript','dist/mobile/mobile.js']],['/mobile.css',['text/css','dist/mobile/mobile.css']],
+    ...([192,512] as const).map(n=>[`/icon-${n}.png`,['image/png',`assets/icon/dolphin-${n}.png`]] as [string,[string,string]]),
+  ]);
+  const manifest={name:'Dolphin Mobile',short_name:'Dolphin',start_url:'/',display:'standalone',theme_color:'#16232f',background_color:'#111b23',
+    icons:[192,512].map(n=>({src:`/icon-${n}.png`,sizes:`${n}x${n}`,type:'image/png'}))};
+  let remembered:string|undefined;
+  const cookieName='__Host-dolphin-chat';
+  const known=(req:IncomingMessage)=>!!remembered && !!req.headers.cookie?.split(/; */).includes(cookieName+'='+remembered);
   const allowed=(req:IncomingMessage)=>req.method==='GET' && req.headers.host===host && !('tailscale-funnel-request' in req.headers);
   const server=createServer({headersTimeout:10000,requestTimeout:15000},(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',`default-src 'none'; connect-src wss://${host}; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+    res.setHeader('Content-Security-Policy',`default-src 'none'; connect-src 'self' wss://${host}; manifest-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+    if(req.method==='POST' && req.url==='/remember' && req.headers.host===host && req.headers.origin===origin && !('tailscale-funnel-request' in req.headers)
+        && paired && !stopped && req.headers['x-dolphin-session']===resume){
+      remembered=req.headers['x-remember']==='yes'?key():undefined;
+      res.setHeader('Set-Cookie',`${cookieName}=${remembered??''}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${remembered?28800:0}`);
+      res.writeHead(204).end();return;
+    }
     if (!allowed(req)) { res.writeHead(403).end();return; }
-    if (req.url==='/') res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
+    const file=files.get(req.url??'');
+    if(file){
+      void readFile(resolve(root,file[1])).then(bytes=>res.writeHead(200,{'Content-Type':file[0]}).end(bytes),()=>res.writeHead(404).end());return;
+    }
+    if(req.url==='/manifest.webmanifest')res.writeHead(200,{'Content-Type':'application/manifest+json'}).end(JSON.stringify(manifest));
+    else if (req.url==='/') res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(html);
     else if (req.url==='/chat.css') res.writeHead(200,{'Content-Type':'text/css'}).end(css);
     else if (req.url==='/chat.js') res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(script);
     else res.writeHead(404).end();
@@ -54,7 +77,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
       const rows=[];
       for(const row of view.rows.slice().reverse()) {
         if(row.role!=='user' && row.role!=='assistant') continue;
-        const text=(row.text || '［画像］').slice(0,32000);
+        const text=((row.images?.length?'［画像］\n':'')+row.text).trimEnd().slice(0,32000);
         if(rows.length>=60 || text.length>remaining) break;
         remaining-=text.length;
         rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile});
@@ -69,31 +92,37 @@ export async function shareChat(origin:string,target:Target,label:string,actions
     if(stopped || !allowed(req) || req.url!=='/chat' || req.headers.origin!==origin || sockets.clients.size>=6){stream.destroy();return;}
     sockets.handleUpgrade(req,stream,head,ws=>{
       let timeout=setTimeout(()=>ws.terminate(),7000);
-      let lastPing=0;
+      let lastPing=0, image='';
       ws.on('error',()=>ws.terminate());
       ws.on('close',()=>{clearTimeout(timeout);if(phone===ws)phone=undefined;});
       ws.on('message',(bytes,binary)=>{
-        if(binary || stopped){ws.terminate();return;}
+        if(binary || stopped || ws.readyState!==WebSocket.OPEN){ws.terminate();return;}
         let data:unknown;
         try {data=JSON.parse(bytes.toString());} catch {ws.terminate();return;}
         if(ws!==phone){
           const parsed=login.safeParse(data);
-          if(!parsed.success || (paired ? parsed.data.ticket!==resume : Date.now()>=expires || parsed.data.ticket!==ticket)) {
+          if(!parsed.success || (paired ? parsed.data.ticket!==resume && !(parsed.data.ticket==='' && known(req)) : Date.now()>=expires || parsed.data.ticket!==ticket)) {
             ws.close(4003);return;
           }
-          phone?.terminate();phone=ws;paired=true;previous='';
-          publish({type:'joined',ticket:resume});void refresh();
+          phone?.close(4004);phone=ws;paired=true;previous='';
+          publish({type:'joined',ticket:resume,remembered:known(req)});void refresh();
         } else if(data==='ping') {
           if(Date.now()-lastPing<500){ws.terminate();return;}
           lastPing=Date.now();publish('pong');
+        } else if(typeof data==='string' && data.startsWith('png:')){
+          const part=data.slice(4);
+          if(part.length<4 || image.length+part.length>1398104 || !/^[a-zA-Z0-9+/=]+$/.test(part)){ws.close(4003);return;}
+          image+=part;
         } else {
           const parsed=message.safeParse(data);
           if(!parsed.success){ws.close(4003);return;}
           const {key:id,text}=parsed.data;
+          const png=image||undefined;image='';
+          if(!!parsed.data.image!==!!png || (!text && !png)){ws.close(4003);return;}
           if(seen.has(id)){void refresh();return;}
           if(sending || Date.now()-last<1000 || seen.size>=500){publish({type:'error',text:'送信できません。処理中または共有の上限です。'});return;}
           sending=true;seen.add(id);last=Date.now();
-          void actions.send(target,id,text,()=>!stopped).then(result=>{
+          void actions.send(target,id,text,()=>!stopped,png).then(result=>{
             if(result==='restart') publish({type:'restart'});
           }).catch(()=>{
             publish({type:'error',text:'送信結果を確認できません。履歴を確認してください。'});

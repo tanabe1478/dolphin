@@ -75,3 +75,18 @@ test('PC and phone use one durable conversation with identical MCP approval beha
     expect(results[2]).toContain('found:phone2');expect(decisions).toHaveLength(2);
   } finally {service?.stop();await app.close();await rm(base,{recursive:true,force:true});}
 },15000);
+
+test('resume without opt-in and oversized uploads are rejected before chat admission',async()=>{
+  const send=vi.fn(async()=>{});
+  const service=await shareChat(origin,{bot:'alpha'},'alpha',{...actions,send},0);
+  try {
+    const ws=connect(service);await once(ws,'open');enter(ws,service.url.split('#')[1]);
+    await once(ws,'message');
+    const anonymous=connect(service);await once(anonymous,'open');enter(anonymous,'');
+    expect((await once(anonymous,'close'))[0]).toBe(4003);
+    const closed=once(ws,'close');
+    for(let i=0;i<43;i++)ws.send(JSON.stringify('png:'+'A'.repeat(32768)));
+    expect((await closed)[0]).toBe(4003);
+    expect(send).not.toHaveBeenCalled();
+  } finally {service.stop();}
+});

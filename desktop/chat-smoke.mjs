@@ -2,37 +2,43 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { chromium } from 'playwright-core';
 import { WebSocket } from 'ws';
-import { shareChat } from './sharedChat.ts';
+const { shareChat }=await import(process.argv.includes('--built')?'../dist/desktop/sharedChat.js':'./sharedChat.ts');
 
 // In-process fake Serve proxy for an isolated Chrome profile. No actual tailnet changes.
 const origin='https://pc.demo-test.ts.net';
 const host=new URL(origin).host;
 const rows=[{id:'1',role:'user',text:'PCで開始'}];
-let calls=0;
+let calls=0, received;
+rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ図表","views":[{"type":"table","title":"検証","columns":["項目"],"rows":[["みかん"],["りんご"]]}]}\n```'});
 const service=await shareChat(origin,{bot:'demo'},'PC / 会話',{
   label:async()=>'demo',read:async()=>({rows,partial:'',running:false,waiting:false}),
-  send:async(t,id,text)=>{calls++;rows.push({id:'chat:'+id,role:'user',text,mobile:true},{id:'2',role:'assistant',text:'回答です'});},
+  send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['preview']:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
 },0);
 const port=service.server.address().port;
 let browser;
 try {
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:390,height:844}});
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(8000);
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!==origin) return route.abort();
+    const headers={host};
+    for(const [name,value] of Object.entries(route.request().headers())) if(['origin','x-dolphin-session','x-remember'].includes(name))headers[name]=value;
     const response=await new Promise((resolve,reject)=>{
-      const req=request({host:'127.0.0.1',port,path:url.pathname,headers:{host}},res=>{
+      const req=request({host:'127.0.0.1',port,path:url.pathname,method:route.request().method(),headers},res=>{
         const parts=[];res.on('data',chunk=>parts.push(chunk));res.on('end',()=>resolve({status:res.statusCode,
-          headers:{'content-type':res.headers['content-type'],'content-security-policy':res.headers['content-security-policy']},body:Buffer.concat(parts)}));
+          headers:{...res.headers,'set-cookie':res.headers['set-cookie']?.[0]??''},body:Buffer.concat(parts)}));
       });req.on('error',reject);req.end();
     });
+    if(!response.headers['set-cookie'])delete response.headers['set-cookie'];
     await route.fulfill(response);
   });
   let current;
-  await page.routeWebSocket('wss://'+host+'/chat',route=>{
-    const ws=current=new WebSocket(`ws://127.0.0.1:${port}/chat`,{headers:{host},origin});
+  await page.routeWebSocket('wss://'+host+'/chat',async route=>{
+    const cookie=(await page.context().cookies(origin)).map(c=>c.name+'='+c.value).join('; ');
+    const ws=current=new WebSocket(`ws://127.0.0.1:${port}/chat`,{headers:{host,cookie},origin});
     route.onMessage(data=>{
       if(ws.readyState===WebSocket.OPEN) ws.send(data);
       else ws.once('open',()=>ws.send(data));
@@ -44,6 +50,20 @@ try {
   await page.goto(service.url);
   await page.getByText('PCで開始').waitFor();
   assert.equal(page.url(),origin+'/');
+  const icons=await page.evaluate(async()=>{
+    const manifest=await (await fetch('/manifest.webmanifest')).json();
+    return Promise.all(manifest.icons.map(async icon=>{const img=new Image();img.src=icon.src;await img.decode();return img.width;}));
+  });
+  assert.deepEqual(icons,[192,512]);
+  await page.getByText('スマホ図表').waitFor();
+  await page.getByLabel('表を検索').fill('みかん');
+  assert.equal(await page.getByText('りんご').count(),0);
+  await page.locator('summary').click();
+  await page.locator('#remember').check();
+  await page.waitForFunction(()=>!document.getElementById('remember').disabled);
+  const stored=(await page.context().cookies(origin)).find(c=>c.name==='__Host-dolphin-chat');
+  assert.ok(stored?.httpOnly && stored.secure && stored.sameSite==='Strict');
+  await page.reload();await page.getByText('PCで開始').waitFor();
   await page.getByLabel('メッセージ').fill('<b>スマホから</b>');
   await page.getByRole('button',{name:'送信'}).click();
   await page.getByText('回答です').waitFor();
@@ -54,5 +74,17 @@ try {
   rows.push({id:'3',role:'user',text:'PCで続行'});
   await page.getByText('PCで続行').waitFor();
   assert.equal(calls,1);
-  console.log('Shared mobile chat: PC history, phone reply and reconnect passed');
+  await page.locator('#file').setInputFiles('assets/icon/dolphin-256.png');
+  await page.locator('#preview img').waitFor();
+  await page.locator('#remove').click();
+  assert.ok(await page.locator('#send').isDisabled());
+  await page.locator('#file').setInputFiles('assets/icon/dolphin-512.png');
+  await page.locator('#send').click();
+  await page.getByText('回答です').nth(1).waitFor();
+  assert.ok(received?.startsWith('iVBOR') && received.length<=1398104);
+  assert.equal(calls,2);assert.deepEqual(errors,[]);
+  await page.locator('summary').click();await page.locator('#remember').uncheck();
+  await page.waitForFunction(()=>!document.getElementById('remember').disabled);
+  assert.equal((await page.context().cookies(origin)).length,0);
+  console.log('Shared mobile chat: history, reply, reconnect, opt-in reload, chart and PNG upload passed');
 } finally {await browser?.close();service.stop();}

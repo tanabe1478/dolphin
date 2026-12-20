@@ -8,7 +8,7 @@ app.on('ready', async () => {
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
     await win.loadFile(resolve(root, 'assets/icon-preview.html'));
     await mkdir(resolve(root, 'assets/icon'), { recursive: true });
-    const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+    const sizes = [16, 24, 32, 48, 64, 128, 192, 256, 512, 1024];
     const pngs = [];
     for (const size of sizes) {
       const data = await win.webContents.executeJavaScript(`window.renderIcon(${size})`);
