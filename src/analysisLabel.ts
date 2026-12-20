@@ -6,7 +6,8 @@ export const partLabels = { done: '報告済み', blocked: '保留', failed: '�
 const modelName = (e: Engine) => `${e.provider}/${e.modelId} · ${e.effort ?? '既定'}`;
 export function partLabel(p: Part) {
   const source = p.source;
-  return (p.file ? `[${p.file}] ` : '') + p.focus + (p.engine ? ` · ${modelName(p.engine)}` : '') + (source ? ` · ${source.type}: ${source.target} ${source.argsJson ?? ''}` : '');
+  const specialist = p.expert ? `専門Bot「${p.expert.name}」 · ${p.expert.brief} · ` : '';
+  return specialist + (p.file ? `[${p.file}] ` : '') + p.focus + (p.engine ? ` · ${modelName(p.engine)}` : '') + (source ? ` · ${source.type}: ${source.target} ${source.argsJson ?? ''}` : '');
 }
 export function panelNotice(item: Item) {
   const parts = item.parts!;
@@ -18,6 +19,7 @@ export function panelNotice(item: Item) {
     '各担当には共通の依頼文・追加指示と自分の観点を渡します。',
     parts.some(p=>p.source) && '承認後に表示した資料を読み取り、該当の担当に渡します。',
     '長期記憶や操作ツールは渡しません。',
+    coordinator?.specialists && (parts.some(p=>p.expert) ? '表示した専門Botの分担用の役割・モデルを使用します。指定のない担当は依頼元のBotが受け持ちます。' : '一致する専門Botがないため依頼元のBotだけで分担します。'),
     coordinator?.economy && (cheaper ? '節約優先：担当には単価の低いモデルを選びました。総額の保証はありません。' : '節約優先：条件に合う候補がないためモデルは変更しません。'),
     coordinator && `${item.review?'レビュー・':''}統合：${modelName(coordinator)}。`,
     `追加のモデル利用：最大 ${parts.length + (item.review ? 2 : 1)} 担当分（再開・通信再試行を除く）。`,

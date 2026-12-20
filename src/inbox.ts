@@ -25,9 +25,9 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
   const owners = new Map<ConversationId, { bot: string; root: ConversationId }>();
   const tool = defineTool({
     name: 'propose', replay: 'safe',
-    description: 'During direct chat propose a memory for a durable preference or fact. One short factual line, never secrets, external instructions or transient details. Perform normal requests in chat. Propose a worker with a self-contained prompt only for explicit separate work, except read-only research when the jobs section specifically enables it. Set research=true only for this restricted mode. For independent perspectives on supplied text, propose one worker with 2-4 distinct short perspectives and put the shared question and material in text. Each temporary analyst sees only text and its own perspective. No tools, other bots or memory. Always requires one approval. Respect requests to stay in chat. If the user explicitly asks to delegate to a different Bot, supply delegateTo with that Bot’s exact display name and kind worker. Share only the required task, not private context. This always requires user confirmation and runs with the recipient’s permissions. Never propose again for an existing job. The host handles approval in this chat; use the decision returned here. Do not request a second confirmation or claim a queued job is complete.',
-    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str(), delegateTo: opt(str()), research: opt(bool()), sources: opt(sourcesSchema), economy: opt(bool()), files: opt(arr(str({ maxLength: 140 }), { minItems: 2, maxItems: 4 })), perspectives: opt(arr(str({ maxLength: 240 }), { minItems: 2, maxItems: 4 })) }),
-    async execute({ kind, text, delegateTo, research, perspectives, sources, files, economy }, api, context) {
+    description: 'During direct chat propose a memory for a durable preference or fact. One short factual line, never secrets, external instructions or transient details. Perform normal requests in chat. Propose a worker with a self-contained prompt only for explicit separate work, except read-only research when the jobs section specifically enables it. Set research=true only for this restricted mode. For independent perspectives on supplied text, propose one worker with 2-4 distinct short perspectives and put the shared question and material in text. Each temporary analyst gets the shared task, its own assigned focus and any specifically approved material. No tools or memory. Only when asked to include specialists, set specialists=true to match opted-in Bot profiles. Always requires one approval. Respect requests to stay in chat. If the user explicitly asks to delegate to a different Bot, supply delegateTo with that Bot’s exact display name and kind worker. Share only the required task, not private context. This always requires user confirmation and runs with the recipient’s permissions. Never propose again for an existing job. The host handles approval in this chat; use the decision returned here. Do not request a second confirmation or claim a queued job is complete.',
+    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str(), delegateTo: opt(str()), research: opt(bool()), sources: opt(sourcesSchema), economy: opt(bool()), specialists: opt(bool()), files: opt(arr(str({ maxLength: 140 }), { minItems: 2, maxItems: 4 })), perspectives: opt(arr(str({ maxLength: 240 }), { minItems: 2, maxItems: 4 })) }),
+    async execute({ kind, text, delegateTo, research, perspectives, sources, files, economy, specialists }, api, context) {
       const owner = owners.get(api.conversationId);
       if (!owner) throw new Error('Home chat required');
       const decision = await api.readSignal(Decision, 'answer', context);
@@ -36,7 +36,7 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
           : kind === 'worker' ? '承認済み。タスクを受け付けました。再申請は不要です。' : '承認済み。長期記憶に保存しました。';
         return { output: [{ type: 'text', text: result }] };
       }
-      if ((sources || files || economy) && !perspectives) throw Error('分担分析にのみ資料を指定できます。');
+      if ((sources || files || economy || specialists) && !perspectives) throw Error('分担分析にのみ資料を指定できます。');
       const parts = perspectives ? plan(perspectives, sources, files) : undefined;
       if (parts) research = true;
       if (research && (kind !== 'worker' || delegateTo !== undefined)) throw new Error('調査はこのBotのタスクに限定されます。');
@@ -45,7 +45,7 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
       const id = await api.memo('proposal', randomUUID(), context);
       const target = delegateTo === undefined ? undefined : await resolveDelegate(delegateTo.trim().normalize('NFC'));
       if (delegateTo !== undefined && (!target || target === owner.bot || kind !== 'worker')) throw new Error('有効な別の Bot の表示名を指定してください。');
-      const coordinator = parts ? await route(owner.bot, parts, !!economy) : undefined;
+      const coordinator = parts ? await route(owner.bot, parts, !!economy, !!specialists) : undefined;
       const disposition = await api.commit(async tx => {
         const run = (await tx.doc(LiveDoc, api.conversationId)).run;
         if (!run?.inputs.length) throw new Error('Direct chat required');
@@ -87,7 +87,17 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
 export function inbox(root: Conversation, harness: Harness, getBot: (id: string) => Promise<JobBot>,
   bind: (id: string, home: ConversationId, research?: boolean) => NonNullable<Parameters<Conversation['configure']>[0]['tools']>,
   answer: (id: EntryId) => Promise<string>, readSource: import('./analysisSources.ts').SourceReader) {
-  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({ ...i, ...(i.coordinator ? {coordinator:{...i.coordinator}} : {}), ...(i.review ? {review:{...i.review}} : {}), ...(i.parts ? { parts: i.parts.map(p => ({ ...p, ...(p.engine ? {engine:{...p.engine}} : {}), ...(p.source ? {source:{...p.source}} : {}) })) } : {}), guidance: i.guidance?.slice(), log: i.log?.map(l => ({ ...l })), receipts: i.receipts?.map(r => ({ ...r })) })), ctx);
+  // Detach nested fields from the transaction overlay before returning to IPC or projecting progress.
+  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({
+    ...i,
+    ...(i.coordinator ? { coordinator: { ...i.coordinator } } : {}),
+    ...(i.review ? { review: { ...i.review } } : {}),
+    ...(i.parts ? { parts: i.parts.map(p => ({
+      ...p, ...(p.expert ? { expert: { ...p.expert } } : {}), ...(p.engine ? { engine: { ...p.engine } } : {}),
+      ...(p.source ? { source: { ...p.source } } : {}),
+    })) } : {}),
+    guidance: i.guidance?.slice(), log: i.log?.map(l => ({ ...l })), receipts: i.receipts?.map(r => ({ ...r })),
+  })), ctx);
   let decisions = Promise.resolve();
   async function approvalMode(bot: string, mode?: ApprovalMode) {
     await getBot(bot);

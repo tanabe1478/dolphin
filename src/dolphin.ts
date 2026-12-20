@@ -11,11 +11,11 @@ import { join, resolve } from 'node:path';
 import { loadWorkspace, saveWorkspace } from './workspace.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import type { ThinkingLevel } from '@earendil-works/pi-ai';
+import { Catalog, type Bot } from './catalog.ts';
 import type { EffortInfo } from './effort.ts';
 import { getSupportedThinkingLevels, type Models } from '@earendil-works/pi-ai/models';
 import {
-  AssistantEntry, configure, createRegistry, defineDoc, defineExtension, Harness, LiveDoc, section,
+  AssistantEntry, configure, createRegistry, defineExtension, Harness, LiveDoc, section,
   type ConversationId, type TaskId, type EntryId, type LiveState, type ConversationView,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
@@ -39,19 +39,12 @@ function nameOf(input: string) {
   return name;
 }
 
-type Thread = { key: string; title: string; home: ConversationId };
-type Bot = { id: string; effort?: ThinkingLevel; specialty?: string; displayName?: string; provider: string; modelId: string; home: ConversationId; threads?: Thread[] };
 function chatHome(bot: Bot, key?: string) {
   if (key === undefined) return bot.home;
   const thread = bot.threads?.find(t => t.key === key);
   if (!thread) throw new Error('この Bot の会話ではありません。');
   return thread.home;
 }
-const Catalog = defineDoc<{ bots: Bot[] }>({
-  kind: 'dolphin.catalog', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
-  initial: () => ({ bots: [] }), checkpointWhen: () => true,
-});
-
 export function isBotId(id: string) {
   return /^[a-z][a-z0-9-]{0,47}$/.test(id) && !/^(con|prn|aux|nul|com\d|lpt\d)$/.test(id);
 }
@@ -104,7 +97,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
     const restart = restartTool(mode === 'desktop' ? requestRestart : undefined);
     const manager = automationTool(base, mcp.allowed);
     const proposals = inboxTool(mode === 'desktop', async name => (await list()).find(b => b.displayName === name)?.id,
-      async (id, parts, economy) => routePanel(models, await get(id), parts, economy));
+      async (id, parts, economy, specialists) => routePanel(models, await get(id), parts, economy, specialists ? (await list()).filter(b => b.id !== id) : undefined));
     registry.install(defineExtension({ name: 'dolphin.management', tools: [manager.tool, proposals.tool, restart.tool] }));
     const host = mode === 'interactive' ? undefined : tickHost();
     const storage = await openNodeSqliteStorage(join(base, 'dolphin.sqlite'));
@@ -267,7 +260,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
             id:i.id,bot:i.bot,origin:i.origin,at:i.at,text:i.text,kind:i.kind,state:i.state,approvalTask:i.approvalTask,
             coordinator:i.coordinator?{...i.coordinator}:undefined,
             review:i.review?{focus:i.review.focus,submission:i.review.submission,state:i.review.state}:undefined,
-            parts:i.parts?.map(({focus,state,source,file,engine})=>({focus,state,file,engine:engine?{...engine}:undefined,source:source?{...source}:undefined})),submission:i.submission,
+            parts:i.parts?.map(({focus,state,source,file,engine,expert})=>({focus,state,file,expert:expert?{...expert}:undefined,engine:engine?{...engine}:undefined,source:source?{...source}:undefined})),submission:i.submission,
             delegateTo:i.delegateTo,delegateName:i.delegateName,research:i.research,requestedBy:i.requestedBy,conversation:i.conversation,phase:i.phase,
           }));
         },ctx);
@@ -293,12 +286,19 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       async settings(id: string) {
         const bot = await get(id);
         const dir = folder(base, id);
-        return { displayName: bot.displayName, specialty: bot.specialty ?? '', model: `${bot.provider}/${bot.modelId}`, soul: await readFile(join(dir, 'SOUL.md'), 'utf8'),
+        return { displayName: bot.displayName, specialty: bot.specialty ?? '', expertBrief: bot.expertBrief ?? '', model: `${bot.provider}/${bot.modelId}`, soul: await readFile(join(dir, 'SOUL.md'), 'utf8'),
           memory: await readFile(join(dir, 'MEMORY.md'), 'utf8') };
       },
-      async saveSetting(id: string, field: 'displayName' | 'specialty' | 'model' | 'soul' | 'memory', previous: string, value: string) {
+      async saveSetting(id: string, field: 'displayName' | 'specialty' | 'expertBrief' | 'model' | 'soul' | 'memory', previous: string, value: string) {
         const bot = await get(id);
-        if (field === 'specialty') {
+        if (field === 'expertBrief') {
+          if (value.length > 500 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) throw Error('分担用の役割は改行なしの500文字以内で入力してください。');
+          await root.commit(async tx => {
+            const record = (await tx.doc(Catalog, root.id)).bots.find(b => b.id === id)!;
+            checkVersion(record.expertBrief ?? '', previous);
+            record.expertBrief = value;
+          }, ctx);
+        } else if (field === 'specialty') {
           if (value.length > 200 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) throw new Error('得意分野は改行なしの200文字以内です。');
           await root.commit(async tx => {
             const record = (await tx.doc(Catalog, root.id)).bots.find(b => b.id === id)!;

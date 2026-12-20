@@ -247,7 +247,7 @@ async function start() {
     memoryHistory: (bot: unknown) => useCore(core => core.memoryHistory(id.parse(bot))),
     settings: (bot: unknown) => useCore(core => core.settings(id.parse(bot))),
     saveSetting: (bot: unknown, field: unknown, previous: unknown, value: unknown) => {
-      const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'specialty', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
+      const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'specialty', 'expertBrief', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
       if(field==='model')return interact(save).then(result=>{shared.refresh();return result;});
       return useCore(save);
     },

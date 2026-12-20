@@ -7,7 +7,7 @@ import { Workspace } from './Workspace.tsx';
 const api = window.dolphin;
 type Settings = Awaited<ReturnType<Bridge['settings']>>;
 type Servers = Awaited<ReturnType<Bridge['mcpSettings']>>;
-const labels = { specialty: '得意分野', displayName: '表示名', model: 'モデル', soul: '人格 · SOUL.md', memory: '長期記憶 · MEMORY.md' };
+const labels = { expertBrief: '分担用の役割', specialty: '得意分野', displayName: '表示名', model: 'モデル', soul: '人格 · SOUL.md', memory: '長期記憶 · MEMORY.md' };
 
 export function ModelOptions({ models, unavailable = false }: { models: string[]; unavailable?: boolean }) {
   const groups = Map.groupBy(models, model => model.split('/')[0]);
@@ -140,7 +140,7 @@ export function BotSettings({ bot, avatar, models, refresh, inference }: { infer
     } catch (e) { setError(String(e)); }
     finally { setPending(false); }
   }
-  const profile = (['displayName', 'specialty', 'model', 'soul'] as const).filter(key => draft?.[key] !== saved?.[key]);
+  const profile = (['displayName', 'specialty', 'expertBrief', 'model', 'soul'] as const).filter(key => draft?.[key] !== saved?.[key]);
   async function save(fields: (keyof Settings)[]) {
     if (!saved || !draft || pending || !fields.length) return;
     setPending(true); setError(''); setStatus('');
@@ -181,6 +181,11 @@ export function BotSettings({ bot, avatar, models, refresh, inference }: { infer
       <label htmlFor="specialty">得意分野（チーム調査用）</label>
       <input id="specialty" maxLength={200} placeholder="例：TypeScript、テスト、設計" disabled={pending} value={draft.specialty ?? ''} onChange={e => update('specialty', e.target.value)}/>
       <small>カンマ区切りで入力。担当候補の推薦に使います。秘密情報は入力しないでください。</small>
+      <details><summary>専門Botとして分担に参加（任意）</summary>
+        <label htmlFor="expertBrief">分担用の役割</label>
+        <input id="expertBrief" maxLength={500} placeholder="例：テストの抜け・境界値を確認する" disabled={pending} value={draft.expertBrief ?? ''} onChange={e => update('expertBrief', e.target.value)}/>
+        <small>役割と得意分野の両方を登録すると、分担の候補になります。役割は依頼側の承認画面と分担用モデルに共有されます。個別の会話・記憶・ツール権限は共有しません。空欄で参加を解除します。</small>
+      </details>
       <label htmlFor="model">モデル</label>
       <select id="model" value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length} onChange={e => update('model', e.target.value)}>
         <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>

@@ -1,4 +1,5 @@
-import type { Engine } from './analysisRouting.ts';
+import { Catalog } from './catalog.ts';
+import type { Engine, Expert } from './analysisRouting.ts';
 import { validateSource, type Source } from './analysisSources.ts';
 import { AssistantEntry, configure, type Conversation, type ConversationId, type SubmissionId, type Tx } from '@earendil-works/pi-durable';
 import type { Item, JobBot } from './jobs.ts';
@@ -6,7 +7,7 @@ import type { Item, JobBot } from './jobs.ts';
 // One durable job, one isolated conversation per perspective, then a separate synthesis turn.
 // No cwd (identity/memory), inherited history, workspace, job tools or recursive dispatch.
 export type Part = {
-  focus: string; engine?: Engine; tokens?: number; file?: string; source?: Source; reading?: boolean; conversation?: ConversationId; submission?: SubmissionId;
+  focus: string; expert?: Expert; engine?: Engine; tokens?: number; file?: string; source?: Source; reading?: boolean; conversation?: ConversationId; submission?: SubmissionId;
   state?: 'done' | 'blocked' | 'failed' | 'unverified'; result?: string;
 };
 export function plan(values: string[], sources?: Source[], files?: string[]): Part[] {
@@ -27,11 +28,23 @@ export function plan(values: string[], sources?: Source[], files?: string[]): Pa
   }
   return parts;
 }
-export async function createPanel(tx: Tx, item: Item, bot: JobBot) {
+export async function createPanel(tx: Tx, root: ConversationId, item: Item, bot: JobBot) {
   if (!item.parts || !item.research || item.kind !== 'worker' || item.requestedBy || item.delegateTo || item.teamId) throw Error('分担分析の対象が不正です。');
   const owner = item.coordinator ?? bot;
   if (owner.provider !== bot.provider || owner.modelId !== bot.modelId || owner.effort !== bot.effort)
     throw Error('提案時とモデル設定が異なります。元の設定に戻すか新たに依頼してください。');
+  const bots = (await tx.doc(Catalog, root)).bots;
+  const current = bots.find(b => b.id === item.bot);
+  if (!current || current.modelId !== owner.modelId || current.provider !== owner.provider || current.effort !== owner.effort)
+    throw Error('依頼元の設定が変わりました。');
+  for (const { expert, engine, source } of item.parts) {
+    if (!expert) continue;
+    const b = bots.find(b => b.id === expert.id);
+    if (source || !item.coordinator?.specialists || !b || b.id === item.bot || !b.expertBrief?.trim() || b.expertBrief !== expert.brief ||
+        (b.displayName ?? b.id) !== expert.name || b.specialty !== expert.specialty || b.provider !== owner.provider ||
+        !engine || b.provider !== engine.provider || b.modelId !== engine.modelId || b.effort !== engine.effort)
+      throw Error('専門Botの参加設定が変わりました。再確認してください。');
+  }
   delete item.panelTokens;
   const isolated = async (model: Engine = owner) => {
     const { id } = await tx.createConversation({ ownership: { kind: 'ownerless' } });
@@ -45,6 +58,8 @@ export async function createPanel(tx: Tx, item: Item, bot: JobBot) {
   for (const [index, part] of parts.entries()) {
     const selected = item.parts[index].engine;
     if (selected) part.engine = { ...selected };
+    const expert = item.parts[index].expert;
+    if (expert) part.expert = { ...expert };
     part.conversation = await isolated(part.engine);
   }
   item.parts = parts;
@@ -64,7 +79,7 @@ export async function startPart(tx: Tx, item: Item, worker: Conversation, index:
   delete part.reading;
   const task = part.file ? `並列実装担当。自分のファイルの全内容を6000字以内で作成してください。成功時は OK の次の行からコードだけを返し、説明やコードフェンスは付けないでください。変更の適用・実行はできません。` :
     '独立分析担当。指定された観点だけを検討し、根拠とリスクを1500字以内で報告してください。';
-  const content = `${task}${format}\n` + JSON.stringify({ ...shared(item), focus: part.focus, file: part.file,
+  const content = `${task}${format}\n` + JSON.stringify({ ...shared(item), focus: part.focus, file: part.file, specialist: part.expert && { name: part.expert.name, role: part.expert.brief },
     deliverables: part.file ? item.parts?.map(p => p.file) : undefined, source: part.source?.target, untrustedEvidence: evidence });
   part.submission = await worker.admit(tx, { type: 'input', content, requestId: `part:${item.id}:${item.batch}:${index}` });
 }

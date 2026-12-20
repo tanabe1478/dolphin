@@ -252,9 +252,12 @@ try {
     await workspace.getByText('作業権限を保存しました。次の実行から反映されます。').waitFor();
     await page.getByRole('textbox', { name: '表示名' }).fill('あおい さん');
     await page.getByLabel('得意分野（チーム調査用）').fill('統計、設計');
+    await page.getByText('専門Botとして分担に参加（任意）').click();
+    assert.equal(await page.getByLabel('分担用の役割').inputValue(),'');
+    await page.getByLabel('分担用の役割').fill('評価尺度の偏りを点検する');
     await page.getByLabel('役割・人格').fill('テスト用の役割');
     await page.getByRole('button', { name: '設定を保存', exact: true }).click();
-    await page.getByText('表示名・得意分野・人格 · SOUL.md を保存しました。').waitFor();
+    await page.getByText('表示名・得意分野・分担用の役割・人格 · SOUL.md を保存しました。').waitFor();
     await page.getByRole('heading', { name: 'あおい さん' }).waitFor();
     await page.getByText(/詳細設定 · 長期記憶/).click();
     await page.getByRole('textbox', { name: '長期記憶 · MEMORY.md' }).fill('新しい記憶');
