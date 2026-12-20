@@ -182,3 +182,38 @@ test('a truncated synthesis is never marked complete even when its first line sa
     expect((await f.app.inbox())[0].status).not.toBe('completed');
   } finally { await f.close(); }
 });
+
+test.each(['OK','BLOCKED'])('implementation candidates are reviewed together in a fresh session and review %s gates completion',async verdict=>{
+  const dir=await mkdtemp(join(tmpdir(),'code-panel-'));
+  const models=createModels(),faux=fauxProvider();models.setProvider(faux.provider);
+  const open=()=>openDolphin(dir,models,'desktop');let app=await open();
+  try {
+    for(const files of [['a.ts','A.ts'],['/root.ts','ok.ts'],['../outside.ts','ok.ts'],['only.ts']])expect(()=>plan(focuses,undefined,files)).toThrow();
+    await app.create('alpha',`${faux.getModel().provider}/${faux.getModel().id}`,'private-soul');
+    const files=['lib/calc.ts','test/calc.test.ts'];
+    faux.setResponses([reply([fauxToolCall('propose',{kind:'worker',text:'sum',perspectives:['implement','tests'],files})],{stopReason:'toolUse'})]);
+    await app.chat('alpha','draft code','request');
+    const card=(await mobileRooms(app))[0].approval!;
+    expect(card.detail).toContain(files[0]);expect(card.detail).toContain('静的レビュー');
+    await mobileActivity(app,{type:'act',token:card.token,op:'approve'},()=>true);
+    const responses:string[]=[];
+    const run=(r:{messages:readonly unknown[]})=>{
+      const p=JSON.stringify(r.messages);
+      if(!p.includes('並列実装担当'))return reply('queued');
+      responses.push(p);return reply(p.includes('implement')?'OK\nexport const sum = (a,b)=>a+b;':'OK\nassert.equal(sum(1,2),3);');
+    };
+    let review='',merge='';
+    faux.setResponses([run,run,run,r=>{review=JSON.stringify(r.messages);return reply(verdict+'\nreview note');},
+      r=>{merge=JSON.stringify(r.messages);return reply('OK\nend');}]);
+    await app.tick();await app.close();app=await open();await app.tick();
+    expect(responses).toHaveLength(2);expect(responses.every(p=>!p.includes('private-soul'))).toBe(true);
+    expect(review).toContain('独立レビュー担当');expect(review).toContain('export const sum');expect(review).toContain('assert.equal');
+    expect(review).not.toMatch(/private-soul|mcp_call|job_update/);
+    await app.close();app=await open();await app.tick();await app.tick();
+    expect(merge).toContain('review note');
+    const [job]=await app.inbox();expect(job.status).toBe(verdict==='OK'?'completed':'blocked');
+    expect(job.result).toContain('未適用・未実行');expect(job.log).toHaveLength(1);
+    expect(job.parts?.map(p=>p.file)).toEqual(files);
+    expect((await app.timeline('alpha')).rows.filter(r=>r.job)).toHaveLength(1);
+  } finally {await app.close();await rm(dir,{recursive:true,force:true});}
+});

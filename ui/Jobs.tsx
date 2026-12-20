@@ -17,9 +17,9 @@ export function Perspectives({ item }: { item: Work }) {
   if (!item.parts) return null;
   return <details className="perspectives">
     <summary>{panelProgress(item)} · 内訳</summary>
-    {item.parts.map(p => <div key={p.focus}>
-      <b>{partLabel(p)}</b> · {p.state ? partLabels[p.state] : item.status === 'running' ? '分析中' : '待機中'}
-      {p.result && <p>{p.result}</p>}
+    {[...item.parts, ...(item.review ? [item.review] : [])].map((p,index) => <div key={index}>
+      <b>{partLabel(p)}</b> · {p.state ? partLabels[p.state] : p.submission && item.status === 'running' ? '処理中' : '待機中'}
+      {p.result && (p.file ? <pre><code>{p.result}</code></pre> : <p>{p.result}</p>)}
     </div>)}
   </details>;
 }

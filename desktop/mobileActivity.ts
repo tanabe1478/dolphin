@@ -39,7 +39,7 @@ export async function mobileRooms(core:Core){
     const item=pending.find(i=>i.approvalTask)??pending[0];
     const card=item&&proposal(item,entries,bot.displayName);
     return {bot:bot.id,thread:thread?.key,label:`${bot.displayName} / ${thread?.title??'ホーム'}`,inference:bot.inference,
-      analysis:panel?(panel.submission?'結果を統合中':`分担分析中 · ${panel.parts!.length} 担当`):undefined,pending:pending.length,approval:card?{...card,token:digest([item.id,item.bot,card])}:undefined};
+      analysis:panel?(panel.submission?'結果を統合中':panel.review?.submission&&!panel.review.state?'独立レビュー中':`分担分析中 · ${panel.parts!.length} 担当`):undefined,pending:pending.length,approval:card?{...card,token:digest([item.id,item.bot,card])}:undefined};
   }));
 }
 
@@ -77,8 +77,8 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
       const working=['running','queued','partial','retry'].includes(item.status);
       const inPanel=!!item.parts&&item.phase==='running';
       const actions:Operation[]=item.stop?[]:held?['resume','cancel']:inPanel?['pause','cancel']:working?['guide','pause','cancel']:[];
-      const perspectives=item.parts?.map(p=>{
-        const status=p.state?partLabels[p.state]:inPanel?'分析中':'待機中';
+      const perspectives=item.parts && [...item.parts,...(item.review?[item.review]:[])].map(p=>{
+        const status=p.state?partLabels[p.state]:inPanel&&p.submission?'処理中':'待機中';
         const excerpt=p.result&&p.result.length>300?p.result.slice(0,300)+'…（全文は PC）':p.result;
         return `${partLabel(p)} · ${status}`+(excerpt?'\n'+excerpt:'');
       }).join('\n');
