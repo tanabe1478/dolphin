@@ -4,11 +4,11 @@ export const html=`<!doctype html><html lang="ja"><meta charset="utf-8">
 <title>Dolphin Mobile</title><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/chat.css">
 <header><div><small>DOLPHIN · MOBILE</small><h1 id="label">チャット</h1></div><button id="retry">接続中…</button></header>
 <div id="activity"></div><div id="selectors"><select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select><select hidden id="effort" aria-label="エフォート" disabled></select></div>
-<main id="log" aria-label="会話履歴"></main><footer><div id="info" role="status"></div>
+<main id="log" aria-label="会話履歴"></main><div id="review"></div><footer><div id="info" role="status"></div>
 <div id="preview" hidden><img alt="送信前の画像"><button id="remove" type="button">削除</button><small>送信するとモデルに共有し、履歴に保存します。</small></div>
 <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <form><button type="button" id="attach" aria-label="画像を添付">＋</button><textarea maxlength="8000" rows="1" aria-label="メッセージ" placeholder="メッセージを入力"></textarea><button id="send" disabled>送信</button></form>
-<small>PC と同じ会話・ツール権限 · 記憶・タスクの承認は Inbox へ</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
+<small>PC と同じ会話・ツール権限 · 承認はこの会話に表示</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
 export const css=`*{box-sizing:border-box}body{margin:auto;background:#111b23;color:#eff5f7;font:16px/1.55 system-ui;display:flex;flex-direction:column;height:100dvh;max-width:720px}
 #selectors{display:flex;gap:5px;margin:6px 14px}.phone-panel #selectors{display:none}#rooms{flex:1}#effort{max-width:46%}#rooms,#effort{margin:0;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
 small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12em}main{overflow:auto;flex:1;padding:16px;overflow-wrap:anywhere}
@@ -27,6 +27,10 @@ const activity=DolphinMobile.activity(el('activity'),value=>{
   socket.send(JSON.stringify(value));return true;
 });
 const rooms=el('rooms'),drafts=new Map(),effort=el('effort');
+const review=DolphinMobile.inlineReview(el('review'),value=>{
+  if(!ready||room!==value.room||socket?.readyState!==1||!ticket)return false;
+  socket.send(JSON.stringify(value));return true;
+},id=>{if(!rooms.disabled)choose(id);},()=>connect());
 let inference,changing=false;
 effort.onchange=()=>{
   const value=effort.value;effort.value=inference.value;
@@ -45,7 +49,7 @@ function showEffort(info){
 try{desired=localStorage.getItem('dolphin.lastRoom')||'';}catch{}
 function choose(id){
   if(room)drafts.set(room,{text:draft.value,image});
-  desired=id;ready=false;buttons();
+  review.reset();desired=id;ready=false;buttons();
   socket.send(JSON.stringify({type:'select',room:id}));
 }
 rooms.onchange=()=>{if(ready)choose(rooms.value);};
@@ -113,7 +117,7 @@ function render(view){
   if(pending) nodes.push(row('user',pending.text,'あなた · 送信確認中',null,[],pending.image));
   if(view.partial) nodes.push(row('assistant',view.partial,'Dolphin'));
   busy=view.busy||view.waiting;
-  el('info').textContent=error||(view.waiting?'Inbox で承認待ち':busy?'応答中…':'');
+  el('info').textContent=error||(view.waiting?'承認内容を確認中…':busy?'応答中…':'');
   nodes.forEach((node,i)=>{
     const old=log.children[i];if(!old)log.append(node);else if(node!==old)old.replaceWith(node);
   });
@@ -123,7 +127,7 @@ function render(view){
   buttons();
 }
 function reset(){
-  changing=false;activity.offline();ticket='';clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
+  changing=false;review.reset();activity.offline();ticket='';clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
 }
 function lost(ws){
   if(ws!==socket)return;reset();
@@ -165,6 +169,7 @@ function connect(){
     if(data.type==='error'){
       restore();error=data.text;el('info').textContent=error;buttons();return;
     }
+    if(data.type==='reviewResult'){review.result(data);return;}
     if(data.type==='effortResult'){
       changing=false;error=data.ok?'':'変更できませんでした。ほかの会話の応答・承認が終わってから再確認してください。';
       el('info').textContent=error;buttons();return;
@@ -178,12 +183,12 @@ function connect(){
         try{localStorage.setItem('dolphin.lastRoom',room);}catch{}
       }
       const options=JSON.stringify(data.rooms);
-      if(rooms.catalog!==options){rooms.catalog=options;rooms.replaceChildren(...data.rooms.map(r=>new Option(r.label,r.id)));}
+      if(rooms.catalog!==options){rooms.catalog=options;rooms.replaceChildren(...data.rooms.map(r=>new Option(r.label+(r.pending?' · 承認待ち '+r.pending+'件':''),r.id)));}
       rooms.value=room;showEffort(data.inference);
       if(pending && !data.busy && !data.rows.some(r=>r.id==='chat:'+pending.key)){
         restore();error='送信未確認です。履歴を確認してください。';
       }
-      ready=true;render(data);
+      ready=true;render(data);review.update(data);
     }
   };
 }

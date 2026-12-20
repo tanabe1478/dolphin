@@ -255,6 +255,17 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await prepare();
         await work.control(...args);
       },
+      // Chat refreshes must not load every completed worker result or automation report.
+      async approvalContext(){
+        return root.commit(async tx=>{
+          const {items}=await tx.doc(Inbox,root.id);
+          if(!items.some(i=>i.state==='pending'&&!i.autoFor))return [];
+          return items.filter(i=>!i.mergedInto&&(i.state==='pending'?!i.autoFor:unfinished(i,i.bot))).map(i=>({
+            id:i.id,bot:i.bot,origin:i.origin,at:i.at,text:i.text,kind:i.kind,state:i.state,approvalTask:i.approvalTask,
+            delegateTo:i.delegateTo,delegateName:i.delegateName,research:i.research,requestedBy:i.requestedBy,conversation:i.conversation,phase:i.phase,
+          }));
+        },ctx);
+      },
       inbox: work.entries, decide: work.decide, worker: work.worker, automaticMemory: work.automatic, approvalMode: work.approvalMode,
       async setEffort(id:string,model:string,previous:string,value:string){
         await root.commit(async tx=>{

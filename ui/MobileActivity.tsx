@@ -75,3 +75,53 @@ export function activity(node:HTMLElement,send:(input:ActivityRequest)=>boolean)
     },
   };
 }
+
+type ReviewView={room:string;approval?:ActivityCard;rooms:{id:string;label:string;pending:number}[]};
+type Review={type:'review';room:string;token:string;op:'approve'|'reject'};
+// A sibling of the transcript: streaming updates cannot remove the confirmation being reviewed.
+export function inlineReview(node:HTMLElement,send:(input:Review)=>boolean,jump:(room:string)=>void,reload:()=>void){
+  const root=createRoot(node);
+  let view:ReviewView|undefined,submitted:Review|undefined,notice='',uncertain=false;
+  let timeout:ReturnType<typeof setTimeout>|undefined;
+  function clear(){clearTimeout(timeout);submitted=undefined;notice='';uncertain=false;}
+  function run(input:ActivityRequest){
+    if(submitted||!view||input.type!=='act'||input.token!==view.approval?.token||!(input.op==='approve'||input.op==='reject'))return;
+    const decision:Review={type:'review',room:view.room,token:input.token,op:input.op};
+    if(!send(decision)){uncertain=true;notice='再接続して最新の状態を確認してください。';render();return;}
+    submitted=decision;notice='処理中…';render();
+    timeout=setTimeout(()=>{uncertain=true;notice='操作結果を確認できません。再取得してください。';render();},20000);
+  }
+  function render(){
+    if(!view){root.render(null);return;}
+    const {room,rooms,approval}=view;
+    const count=rooms.find(r=>r.id===room)?.pending??0;
+    const others=rooms.filter(r=>r.id!==room&&r.pending>0);
+    const next=others[0];
+    root.render(<>
+      {notice&&<div role="status" className="review-status">{notice}
+        {uncertain?<button onClick={reload}>再取得</button>:!submitted&&<button onClick={()=>{notice='';render();}}>閉じる</button>}
+      </div>}
+      {approval&&<div role="region" aria-label="この会話の承認待ち">
+        {count>1&&<small>この会話で承認待ち {count} 件 · 1件ずつ確認</small>}
+        <Card key={approval.token} item={approval} disabled={!!submitted||uncertain} run={run}/>
+      </div>}
+      {!approval&&next&&<button className="review-jump" onClick={()=>jump(next.id)}>
+        承認待ち {others.reduce((n,r)=>n+r.pending,0)} 件 · {next.label} を開く →
+      </button>}
+    </>);
+  }
+  return {
+    reset(){clear();view=undefined;render();},
+    update(next:ReviewView){
+      if(view?.room!==next.room)clear();
+      else if(view.approval?.token!==next.approval?.token && !submitted && next.approval)notice='';
+      view=next;render();
+    },
+    result(data:{room:string;token:string;applied:boolean}){
+      if(!submitted||submitted.room!==data.room||submitted.token!==data.token)return;
+      notice=data.applied?(submitted.op==='approve'?'承認しました。':'却下しました。'):'最新の状態を再確認してください。';
+      if(data.applied&&view?.approval?.token===submitted.token)view={...view,approval:undefined};
+      clearTimeout(timeout);submitted=undefined;uncertain=false;render();
+    },
+  };
+}

@@ -1,4 +1,4 @@
-import {mobileActivity} from './mobileActivity.ts';
+import {mobileActivity,mobileRooms} from './mobileActivity.ts';
 import { chatControl } from './chatControl.ts';
 import { mobileControl } from './mobileControl.ts';
 import { readScreenshots, thumbnail } from './screenshots.ts';
@@ -124,10 +124,7 @@ async function start() {
       if(input.type==='act'&&!quitting){notifyDesktop();setTimeout(poll,100);}
       return result;
     },
-    rooms:()=>interact(async core=>(await core.list()).flatMap(bot=>[
-      {bot:bot.id,inference:bot.inference,label:`${bot.displayName} / ホーム`},
-      ...(bot.threads??[]).map(t=>({bot:bot.id,inference:bot.inference,thread:t.key,label:`${bot.displayName} / ${t.title}`})),
-    ])),
+    rooms:()=>interact(mobileRooms),
     read:target=>interact(core=>core.timeline(target.bot,target.thread,thumbnail)),
     async send(target,key,message,active,image){
       await sendChat(target.bot,target.thread,message,key,image?readScreenshots([image]):[],'followUp',active);
@@ -194,6 +191,7 @@ async function start() {
     },
     decide: async (bot: unknown, key: unknown, approve: unknown, separate: unknown) => {
       await interact(core => core.decide(id.parse(bot), z.uuid().parse(key), z.boolean().parse(approve), z.array(z.uuid()).optional().parse(separate)));
+      shared.refresh();
       setTimeout(poll, 100);
     },
     list: () => interact(async core => Promise.all((await core.list()).map(async bot => ({ ...bot, avatar: await avatar(base, bot.id) })))),

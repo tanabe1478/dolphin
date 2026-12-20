@@ -138,3 +138,25 @@ test('a stale send cannot be redirected after switching conversations',async()=>
     expect((await once(ws,'close'))[0]).toBe(4003);expect(send).not.toHaveBeenCalled();
   }finally{service.stop();}
 });
+
+test('inline decision requires the presented card and its original room; another room only exposes a count',async()=>{
+  const token='a'.repeat(64);
+  const activity=vi.fn(async()=>[]);
+  const service=await shareChat(origin,{bot:'alpha'},'home',{...actions,activity,
+    rooms:async()=>[{bot:'alpha',label:'home'},{bot:'alpha',thread:'two',label:'thread',pending:1,
+      approval:{token,at:1,title:'demo',section:'inbox',text:'private proposal',detail:'review',status:'承認待ち',attention:true,actions:['approve','reject']}}]},0);
+  try{
+    const ws=connect(service);const messages:string[]=[];
+    ws.on('message',data=>messages.push(data.toString()));enter(ws,service.url.split('#')[1]);
+    await vi.waitFor(()=>expect(messages.at(-1)).toContain('"pending":1'));
+    expect(messages.join('')).not.toContain('private proposal');
+    const review={type:'review',room:route('two'),token,op:'approve'};
+    ws.send(JSON.stringify(review));
+    await vi.waitFor(()=>expect(messages.some(m=>m.includes('"applied":false'))).toBe(true));
+    expect(activity).not.toHaveBeenCalled();
+    ws.send(JSON.stringify({type:'select',room:route('two')}));
+    await vi.waitFor(()=>expect(messages.at(-1)).toContain('private proposal'));
+    ws.send(JSON.stringify(review));
+    await vi.waitFor(()=>expect(activity).toHaveBeenCalledTimes(1));
+  }finally{service.stop();}
+});

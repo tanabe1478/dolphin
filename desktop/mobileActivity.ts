@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {jobRevision,unfinished} from '../src/jobs.ts';
+import {jobRevision,unfinished,type Item} from '../src/jobs.ts';
 import type {openDolphin} from '../src/dolphin.ts';
 
 type Core=Awaited<ReturnType<typeof openDolphin>>;
@@ -17,6 +17,28 @@ const labels:Record<string,string>={pending:'承認待ち',queued:'順番待ち'
   paused:'一時停止',blocked:'保留・要確認',unverified:'成果未確認',failed:'失敗',cancelled:'キャンセル済み',completed:'完了'};
 const rules:Record<string,string>={'aria-to-linear':'Aria → Linear','morning-briefing':'朝のブリーフィング','weekly-tech-pick':'技術検証の選定'};
 const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function proposal(item:Item,entries:Item[],displayName:string):Omit<ActivityCard,'token'>{
+  const {bot,text}=item;
+  const memory=item.kind==='memory';
+  const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
+  const effect=memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
+    `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
+  return {section:'inbox',title:`${displayName} · ${memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
+    actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')};
+}
+
+// Only the source conversation receives the proposal. Other rooms expose counts, not text.
+export async function mobileRooms(core:Core){
+  const [bots,entries]=await Promise.all([core.list(),core.approvalContext()]);
+  return bots.flatMap(bot=>[undefined,...bot.threads??[]].map(thread=>{
+    const pending=entries.filter(i=>i.state==='pending'&&i.bot===bot.id&&(i.origin??bot.home)===(thread?.home??bot.home));
+    const item=pending.find(i=>i.approvalTask)??pending[0];
+    const card=item&&proposal(item,entries,bot.displayName);
+    return {bot:bot.id,thread:thread?.key,label:`${bot.displayName} / ${thread?.title??'ホーム'}`,inference:bot.inference,
+      pending:pending.length,approval:card?{...card,token:digest([item.id,item.bot,card])}:undefined};
+  }));
+}
 
 // Only return display fields. For mutations, rebuild the allowed actions from the current Core state.
 export async function mobileActivity(core:Core,request:ActivityRequest,active:()=>boolean){
@@ -41,13 +63,8 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
     if(item.mergedInto)continue;
     const {id,bot,text}=item;
     if(item.state==='pending'){
-      const memory=item.kind==='memory';
-      const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
-      const effect=memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
-        `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
-      add(id,bot,{section:'inbox',title:`${name(bot)} · ${memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
-        actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')},
-        op=>core.decide(bot,id,op==='approve'));
+      const card=proposal(item,entries,name(bot));
+      add(id,bot,card,op=>core.decide(bot,id,op==='approve'));
     }else if(item.kind==='worker'&&item.conversation){
       const revision=jobRevision(item);
       const receipts=item.receipts??[];

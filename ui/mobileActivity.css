@@ -13,3 +13,13 @@
 .phone-card textarea{width:100%}
 .phone-confirm{border-top:1px solid #436077;padding-top:6px}
 .phone-confirm strong{color:#ffd68a}
+#review { flex:none;max-height:46dvh;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain }
+#review:empty,.phone-panel #review,body:has(#review [role=region]) footer { display:none }
+#review .phone-card { margin:6px 12px;padding:12px;border-color:#67e8cc }
+#review .phone-card small,#review .phone-card strong {display:block;margin:3px 0}
+#review .phone-card strong {color:#ffd68a}
+#review .phone-card button {margin:4px 6px 0 0}
+#review .phone-card button:first-of-type:not(:only-child),#review .phone-confirm button:last-of-type {background:#67e8cc;color:#102530}
+#review .phone-confirm button:first-of-type:not(:only-child){background:#14212c;color:inherit}
+#review .review-jump {margin:4px 12px;width:calc(100% - 24px);text-align:left;color:#ffd68a;font-size:14px}
+#review .review-status {padding:4px 14px;color:#67e8cc;font-size:14px;display:flex;align-items:center;justify-content:space-between}

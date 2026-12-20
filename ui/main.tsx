@@ -98,6 +98,10 @@ function App() {
     setActivity(false); setPanel('チャット'); setView(':inbox'); refresh();
   }), [refresh]);
   const unread = runs.filter(r => r.unread);
+  const elsewhere=items.filter(i=>i.status==='pending'&&(i.bot!==bot?.id||(i.origin??bot?.home)!==(selected?.home??bot?.home)));
+  const nextApproval=elsewhere[0];
+  const source=bots.find(b=>b.id===nextApproval?.bot);
+  const sourceThread=source?.threads?.find(t=>t.home===nextApproval?.origin);
   const attention = items.filter(i => i.bot === view && needsHelp(i)).length;
   const working = items.some(i => i.status === 'running');
   useEffect(() => {
@@ -139,6 +143,9 @@ function App() {
         Inbox{counts.size ? ` · 承認待ち ${items.filter(i => i.status === 'pending').length}` : ''}
         {!!unread.length && <span className="run-count">未確認 {unread.length}</span>}
       </button>
+      {bot&&panel==='チャット'&&source&&<button type="button" className="approval-link" onClick={()=>openThread(source.id,sourceThread?.key)}>
+        承認待ち {elsewhere.length} 件 · {source.displayName} / {sourceThread?.title??'ホーム'} を開く →
+      </button>}
       <div className="cap">BOTS</div>
       <ul>{bots.map(b => {
         const work = items.filter(i => i.bot === b.id && i.conversation && group(i) !== '終了');

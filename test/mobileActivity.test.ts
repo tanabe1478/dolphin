@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {createModels,fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai';
 import {expect,test} from 'vitest';
 import {openDolphin} from '../src/dolphin.ts';
-import {mobileActivity,activityRequest,type Operation} from '../desktop/mobileActivity.ts';
+import {mobileActivity,mobileRooms,activityRequest,type Operation} from '../desktop/mobileActivity.ts';
 import {jobRevision} from '../src/jobs.ts';
 
 async function fixture(){
@@ -14,9 +14,9 @@ async function fixture(){
   await app.create('alpha',`${faux.getModel().provider}/${faux.getModel().id}`,'demo');
   const read=()=>mobileActivity(app,{type:'activity'},()=>true);
   const act=(token:string,op:Operation,answer?:string)=>mobileActivity(app,{type:'act',token,op,answer},()=>true);
-  const propose=async(kind:'memory'|'worker',text:string)=>{
+  const propose=async(kind:'memory'|'worker',text:string,thread?:string)=>{
     faux.setResponses([fauxAssistantMessage([fauxToolCall('propose',{kind,text})],{stopReason:'toolUse'}),fauxAssistantMessage('ok')]);
-    await app.chat('alpha',text,crypto.randomUUID());
+    await app.chat('alpha',text,crypto.randomUUID(),undefined,'followUp',thread);
     return (await read()).find(card=>card.text===text)!;
   };
   return {app,read,act,propose,async close(){await app.close();await rm(dir,{recursive:true,force:true});}};
@@ -61,4 +61,21 @@ test('phone cannot add routing fields, override other work or change approval po
   for(const input of [{type:'activity',bot:'alpha'},{type:'act',token:'a'.repeat(64),op:'approve',separate:['job']},{type:'act',token:'a'.repeat(64),op:'allow'}]){
     expect(activityRequest.safeParse(input).success).toBe(false);
   }
+});
+
+test('pending approval is scoped to the origin thread and removed after a PC decision',async()=>{
+  const {app,propose,act,close}=await fixture();
+  try{
+    const thread=await app.createThread('alpha','private');
+    const other=await app.createThread('alpha','other');
+    const card=await propose('memory','only in source',thread);
+    const rooms=await mobileRooms(app);
+    expect(rooms.find(r=>r.thread===thread)).toMatchObject({pending:1,approval:card});
+    expect(rooms.find(r=>!r.thread)?.approval).toBeUndefined();
+    expect(rooms.find(r=>r.thread===other)?.pending).toBe(0);
+    const [item]=await app.inbox();await app.decide('alpha',item.id,false);
+    expect((await mobileRooms(app)).every(r=>!r.approval)).toBe(true);
+    await expect(act(card.token,'approve')).rejects.toThrow();
+    expect((await app.settings('alpha')).memory).not.toContain('only in source');
+  }finally{await close();}
 });

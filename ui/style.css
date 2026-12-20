@@ -688,3 +688,5 @@ nav .run-count { display: inline-block; margin-inline-start: .4rem; background: 
 .model-trigger b { flex:none; color:var(--yellow) }
 .model-trigger:has(b) { display:flex; overflow:hidden }
 .model-trigger:has(b) span { overflow:hidden; text-overflow:ellipsis }
+
+nav .approval-link {color:var(--yellow);border:1px solid var(--border-strong);white-space:normal;overflow-wrap:anywhere}

@@ -13,16 +13,18 @@ import { html, css, script } from './sharedPage.ts';
 import type { Line } from '../src/activity.ts';
 
 export type Target = { bot:string; thread?:string };
+type Room=Target & {label:string;inference?:EffortInfo;pending?:number;approval?:ActivityCard};
 export type SharedActions = {
   effort?(target:Target,info:EffortInfo,value:string,active:()=>boolean):Promise<void>;
   activity?(input:ActivityRequest,active:()=>boolean):Promise<ActivityCard[]>;
-  rooms():Promise<(Target & {label:string;inference?:EffortInfo})[]>;
+  rooms():Promise<Room[]>;
   read(target:Target):Promise<{rows:Line[];partial:string;running:boolean;waiting:boolean}>;
   send(target:Target,key:string,text:string,active:()=>boolean,image?:string):Promise<void|'restart'>;
 };
 const key = () => randomBytes(32).toString('base64url');
 const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),room:z.string().length(64),text:z.string().trim().max(8000),image:z.boolean().optional() });
 const effort=z.strictObject({type:z.literal('effort'),room:z.string().length(64),model:z.string().max(1000),previous:z.string().max(12),value:z.string().max(12)});
+const review=z.strictObject({type:z.literal('review'),room:z.string().length(64),token:z.string().regex(/^[a-f0-9]{64}$/),op:z.enum(['approve','reject'])});
 const select=z.strictObject({type:z.literal('select'),room:z.string().length(64)});
 const roomId=(t:Target)=>createHash('sha256').update(JSON.stringify([t.bot,t.thread])).digest('hex');
 export async function shareChat(origin:string,target:Target,label:string,actions:SharedActions,port=47633,device?:Device,register?:(d:Device)=>void) {
@@ -66,10 +68,11 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   const sockets=new WebSocketServer({noServer:true,maxPayload:49152,perMessageDeflate:false});
   const ticket=key(), expires=Date.now()+5*60000;
   let resume='',revision=0;
-  let catalog=new Map<string,Target & {label:string;inference?:EffortInfo}>();
+  let catalog=new Map<string,Room>();
   let paired=!!device, stopped=false, sending=false, loading=false, refreshAgain=false;
   let phone:WebSocket|undefined;
   let previous='', last=0;
+  let inline:{room:string;token:string;until:number}|undefined;
   const seen=new Set<string>();
   function publish(value:unknown) {
     if(stopped || phone?.readyState!==WebSocket.OPEN) return;
@@ -108,9 +111,14 @@ export async function shareChat(origin:string,target:Target,label:string,actions
         rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile,images});
       }
       previews=available;
-      const snapshot={type:'view',room,inference:selected.inference,rooms:rooms.map(r=>({id:roomId(r),label:r.label})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
+      const snapshot={type:'view',room,inference:selected.inference,approval:selected.approval,
+        rooms:rooms.map(r=>({id:roomId(r),label:r.label,pending:r.pending??0})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
       const data=JSON.stringify(snapshot);
-      if(previous!==data){previous=data;publish(snapshot);}
+      if(previous!==data){
+        previous=data;
+        inline=selected.approval?{room,token:selected.approval.token,until:Date.now()+300000}:undefined;
+        publish(snapshot);
+      }
     } catch {publish({type:'error',text:'履歴の更新に失敗しました。再接続してください。'});}
     finally {loading=false;if(refreshAgain){refreshAgain=false;void refresh();}}
   }
@@ -125,6 +133,26 @@ export async function shareChat(origin:string,target:Target,label:string,actions
       function previousView(){previous='';void refresh();}
       let changing=false;
       let updating=false,shown:ActivityCard[]=[],until=0;
+      async function decide(input:z.infer<typeof review>){
+        if(!active()||!actions.activity||updating)return;
+        const version=revision;
+        const current=()=>active()&&revision===version&&roomId(target)===input.room;
+        updating=true;
+        let applied=false;
+        try{
+          if(!current()||!inline||inline.room!==input.room||inline.token!==input.token||Date.now()>=inline.until)return;
+          inline=undefined;
+          await actions.activity({type:'act',token:input.token,op:input.op},current);
+          applied=true;
+        }catch{/* Never retry a decision automatically. Refresh from Core instead. */}
+        finally{
+          updating=false;
+          if(active()){
+            publish({type:'reviewResult',room:input.room,token:input.token,applied});
+            previousView();
+          }
+        }
+      }
       async function activity(input:ActivityRequest){
         if(!active()||!actions.activity)return;
         if(updating){publish({type:'activityError',message:'更新中です。少し待ってから再確認してください。'});return;}
@@ -134,7 +162,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(input.type==='act'){
             if(Date.now()>=until||!shown.some(card=>card.token===input.token&&card.actions.includes(input.op)))throw Error('stale');
             shown=[];
-            await actions.activity(input,active);applied=true;
+            await actions.activity(input,active);applied=true;void refresh();
             if(!active())return;
           }
           const cards=await actions.activity({type:'activity'},active);
@@ -157,7 +185,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(!device){
             try{register?.(verified);device=verified;}catch{ws.close(4003);return;}
           }
-          phone?.close(4004);phone=ws;paired=true;previous='';revision++;resume=key();
+          phone?.close(4004);phone=ws;paired=true;inline=undefined;previous='';revision++;resume=key();
           publish({type:'joined',ticket:resume});void refresh();
         } else if(data==='ping') {
           if(Date.now()-lastPing<500){ws.terminate();return;}
@@ -167,6 +195,12 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(part.length<4 || image.length+part.length>1398104 || !/^[a-zA-Z0-9+/=]+$/.test(part)){ws.close(4003);return;}
           image+=part;
         } else {
+          const decision=review.safeParse(data);
+          if(decision.success&&actions.activity&&!image){
+            if(updating)publish({type:'reviewResult',room:decision.data.room,token:decision.data.token,applied:false});
+            else void decide(decision.data);
+            return;
+          }
           const setting=effort.safeParse(data);
           if(setting.success){
             const {room,model,previous,value}=setting.data;
@@ -185,7 +219,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(choice.success){
             const next=catalog.get(choice.data.room);
             if(!next||image){ws.close(4003);return;}
-            target=next;revision++;previous='';previews.clear();void refresh();return;
+            target=next;inline=undefined;revision++;previous='';previews.clear();void refresh();return;
           }
           const parsed=message.safeParse(data);
           if(!parsed.success||parsed.data.room!==roomId(target)||!catalog.has(parsed.data.room)){ws.close(4003);return;}

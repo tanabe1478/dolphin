@@ -305,6 +305,9 @@ try {
     assert.ok(await page.getByRole('button', { name: '共有内容を確認' }).isEnabled());
     await page.getByRole('button', { name: /あおい さん · 承認待ち 1 件を確認/ }).click();
     await page.getByText(`candidate-${bot}`).waitFor();
+    await page.locator('nav .thread-picker').getByRole('button',{name:/調査用/}).click();
+    await page.locator('nav .approval-link').filter({hasText:'ホーム'}).click();
+    await page.getByText(`candidate-${bot}`).waitFor();
     const reports = page.getByRole('region', { name: '未確認の自動実行結果' });
     await reports.locator('summary').click();
     await reports.getByText('【保留】テスト3件').waitFor();
