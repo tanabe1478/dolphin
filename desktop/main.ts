@@ -1,3 +1,4 @@
+import { chatControl } from './chatControl.ts';
 import { mobileControl } from './mobileControl.ts';
 import { readScreenshots, thumbnail } from './screenshots.ts';
 import { restartGate } from './restart.ts';
@@ -98,14 +99,57 @@ async function start() {
     relaunch = mode === 'restart';
     app.quit();
   });
-  const mobile = mobileControl(base, async detail => {
+  const confirmMobile = async (detail:string) => {
     if (quitting || win.isDestroyed()) return false;
     const answer = await dialog.showMessageBox(win, { type:'question', title:'Dolphin Mobile', message:'モバイル接続の確認',
       detail, buttons:['キャンセル','許可'], defaultId:0, cancelId:0 });
     return !quitting && answer.response === 1;
-  });
-  app.once('before-quit', () => mobile.close());
+  };
+  const mobile = mobileControl(base,confirmMobile);
+  function notifyDesktop(){
+    if(!quitting && !win.isDestroyed() && win.webContents.getURL()===url) win.webContents.send('tick','');
+  }
+  const shared=chatControl({
+    label:target=>interact(async core=>{
+      const bot=(await core.list()).find(b=>b.id===target.bot);
+      const thread=target.thread ? bot?.threads?.find(t=>t.key===target.thread) : undefined;
+      if(!bot || (target.thread && !thread))throw Error('会話が見つかりません。');
+      return `${bot.displayName} / ${thread?.title ?? 'ホーム'}`;
+    }),
+    read:target=>interact(core=>core.timeline(target.bot,target.thread,()=>'')),
+    async send(target,key,message,active){
+      await sendChat(target.bot,target.thread,message,key,[],'followUp',active);
+      if(message==='/restart')return 'restart' as const;
+    },
+  },confirmMobile);
+  // Both clients enter the same durable chat and the same tool/approval pipeline.
+  async function sendChat(target:string,room:string|undefined,message:string,key:string,images:string[],delivery:'followUp'|'steer',remote?:()=>boolean) {
+    let notified=false, last=0;
+    try {
+      return await restart.chat(target,room,async requestId=>{
+        if(remote && !remote())throw Error('共有終了');
+        if(!images.length && message==='/restart') {
+          if(!restart.offer('restart',requestId)) throw Error('すでに再起動の確認待ちです。');
+          return '';
+        }
+        return interact(core=>{
+          if(remote && !remote())throw Error('共有終了');
+          return core.chat(target,message,requestId,progress=>{
+            if(Date.now()-last>=350){last=Date.now();shared.refresh();}
+            if(remote){if(!notified){notified=true;notifyDesktop();}}
+            else if(!win.isDestroyed() && win.webContents.getURL()===url) win.webContents.send('progress',key,progress);
+          },delivery,room,images,key,!!remote);
+        },true);
+      });
+    } finally {
+      shared.refresh();
+      if(remote)notifyDesktop();
+      if(!quitting)setTimeout(poll,200);
+    }
+  }
+  app.once('before-quit', () => {shared.close();mobile.close();});
   const handlers = {
+    sharedChat: (input:unknown) => shared.handle(input),
     mobile: (input: unknown) => mobile.handle(input),
     decideRestart: (key: unknown, approve: unknown) => !quitting && restart.decide(z.uuid().parse(key), z.boolean().parse(approve)),
     minis: (action: unknown, input: unknown) => useCore(() => miniStore(base, z.enum(['list','save','remove']).parse(action), input)),
@@ -266,17 +310,8 @@ async function start() {
       const images = readScreenshots(attachments);
       const key = z.uuid().parse(request);
       const target = id.parse(bot), room = z.uuid().optional().parse(thread);
-      const answer = await restart.chat(target, room, async requestId => {
-        if (!images.length && message === '/restart') {
-          if (!restart.offer('restart', requestId)) throw new Error('すでに再起動の確認待ちです。');
-          return '';
-        }
-        return interact(core => core.chat(target, (images.length ? z.string().trim().max(64000) : text).parse(message), requestId, progress => {
-          if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
-        }, z.enum(['followUp', 'steer']).parse(delivery), room, images, key), true);
-      });
-      if (answer) setTimeout(poll, 200);
-      return answer;
+      return sendChat(target,room,(images.length ? z.string().trim().max(64000) : text).parse(message),key,images,
+        z.enum(['followUp','steer']).parse(delivery));
     },
     models: async () => {
       const models = await ModelRuntime.create();
@@ -339,6 +374,7 @@ async function start() {
       if (!quitting) {
         timer = setTimeout(poll, pollAgain ? 100 : delay);
         pollAgain = false;
+        shared.refresh();
         if (!win.isDestroyed()) win.webContents.send('tick', error);
       }
     }

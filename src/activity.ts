@@ -5,7 +5,7 @@ export type Operation = {
   id: string; name: string; server?: string; input: string; result?: string;
   state: 'running' | 'ok' | 'error' | 'unknown'; ms?: number;
 };
-export type Line = { images?: string[]; id: string; at?: number; role: 'user' | 'assistant' | 'event' | 'tools'; text: string; calls?: Operation[]; job?: string; batch?: number };
+export type Line = { mobile?: boolean; images?: string[]; id: string; at?: number; role: 'user' | 'assistant' | 'event' | 'tools'; text: string; calls?: Operation[]; job?: string; batch?: number };
 const object = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
 const symbol = (x: unknown) => typeof x === 'string' && /^[\w.:-]{1,100}$/.test(x) ? x : undefined;
 
@@ -98,6 +98,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
       const images = !toolsOnly && message.role === 'user' && typeof message.content !== 'string'
         ? message.content.flatMap(p => p.type === 'image' && p.mimeType === 'image/png' ? [preview ? preview(p.data) : `data:image/png;base64,${p.data}`] : []) : [];
       if (!toolsOnly && (text || images.length)) rows.push({ id: chatKey(entry) ?? `${key}:text`, role: message.role, text, at: message.timestamp,
+        ...(entry.kind === 'dolphin.chat' && object(entry.data).mobile === true ? {mobile:true} : {}),
         ...(images.length ? { images } : {}) });
       if (message.role !== 'assistant') continue;
       for (const part of message.content) {

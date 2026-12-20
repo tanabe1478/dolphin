@@ -430,7 +430,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         if (!fact.trim() || /[\r\n]/.test(fact)) throw new Error('記憶は1行で指定してください。');
         await addFact(folder(base, id), fact, 'cli');
       },
-      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void, delivery: 'steer' | 'followUp' = 'followUp', thread?: string, images: string[] = [], displayId?: string) {
+      async chat(id: string, text: string, requestId: string, progress?: (value: Progress) => void, delivery: 'steer' | 'followUp' = 'followUp', thread?: string, images: string[] = [], displayId?: string, mobile = false) {
         const bot = await get(id);
         const chat = await harness.conversation(chatHome(bot, thread), ctx);
         if (!chat) throw new Error('Home Chatが見つかりません。');
@@ -451,7 +451,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         ];
         // Renderer correlation is display-only, never the durable request or restart authorization ID.
         const submission = await chat.submit({ type: 'input', content, requestId, whenBusy: delivery,
-          ...(displayId ? { entry: { kind: 'dolphin.chat', data: { displayId } } } : {}),
+          ...(displayId ? { entry: { kind: 'dolphin.chat', data: { displayId, ...(mobile ? { mobile:true } : {}) } } } : {}),
           ...(delivery === 'steer' ? { whenIdle: 'reject' as const } : {}) }, ctx);
         // Release the desktop IPC call and SQLite lease while a durable proposal sleeps.
         const parked = Promise.withResolvers<undefined>();

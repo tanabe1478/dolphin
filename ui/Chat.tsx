@@ -303,7 +303,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls} bot={bot.id} source={{ thread: thread?.key }}/></li>;
         if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={replyKeys.get(m.id) ?? (saved === m ? handoff?.key : m.id)} bot={m.role === 'user' ? undefined : bot} at={m.at}>
-          {m.role === 'user' ? <>{m.images?.map((url,i) => <img key={i} className="sent-shot" src={url} loading="lazy" alt={`送信した画像 ${i+1}`}/>)}
+          {m.role === 'user' ? <>{m.mobile && <small>スマホから送信</small>}{m.images?.map((url,i) => <img key={i} className="sent-shot" src={url} loading="lazy" alt={`送信した画像 ${i+1}`}/>)}
             {m.text && <p>{m.text}</p>}</> : <MarkdownText>{m.text}</MarkdownText>}
           {m.job && m.batch && <BatchTrace bot={bot.id} job={m.job} batch={m.batch}/>}
         </Message>;
