@@ -1,3 +1,4 @@
+import { MobileSettings } from './MobileSettings.tsx';
 import { RunReports, runName, runTime } from './RunReports.tsx';
 import React, { useEffect, useState } from 'react';
 import { needsHelp, reason, tally, verified } from './work.ts';
@@ -82,5 +83,6 @@ export function Startup() {
     </>}
     <div role="alert">{error}</div>
     <aside>ウィンドウを閉じてもトレイで実行を続けます。終了するにはトレイの Dolphin メニューから「終了」を選んでください。</aside>
+    <MobileSettings/>
   </section>;
 }

@@ -668,3 +668,7 @@ nav .run-count { display: inline-block; margin-inline-start: .4rem; background: 
 .chat .shots button { position: absolute; top: 1px; right: 1px; padding: 0; min-height: 24px; width: 24px; border-radius: 50%; background: var(--canvas-deep); color: var(--text) }
 .shots small { color: var(--text-soft); min-width: 8em; font-size: .76rem }
 .sent-shot { max-width: min(100%,320px); max-height: 200px; object-fit: contain; border-radius: 6px; margin: 2px }
+.mobile-settings { margin: 2rem 0; padding-top: 1rem; border-top: 1px solid var(--border) }
+.mobile-settings label, .mobile-settings input, .mobile-settings img { display: block; width: 100%; margin: .5rem 0 }
+.mobile-settings img { max-width: 280px }
+.mobile-settings button { margin: .4rem 0 }

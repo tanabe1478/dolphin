@@ -1,3 +1,4 @@
+import { mobileControl } from './mobileControl.ts';
 import { readScreenshots, thumbnail } from './screenshots.ts';
 import { restartGate } from './restart.ts';
 import { miniStore } from './miniStore.ts';
@@ -97,7 +98,15 @@ async function start() {
     relaunch = mode === 'restart';
     app.quit();
   });
+  const mobile = mobileControl(base, async detail => {
+    if (quitting || win.isDestroyed()) return false;
+    const answer = await dialog.showMessageBox(win, { type:'question', title:'Dolphin Mobile', message:'モバイル認証の確認',
+      detail, buttons:['キャンセル','許可'], defaultId:0, cancelId:0 });
+    return !quitting && answer.response === 1;
+  });
+  app.once('before-quit', () => mobile.close());
   const handlers = {
+    mobile: (input: unknown) => mobile.handle(input),
     decideRestart: (key: unknown, approve: unknown) => !quitting && restart.decide(z.uuid().parse(key), z.boolean().parse(approve)),
     minis: (action: unknown, input: unknown) => useCore(() => miniStore(base, z.enum(['list','save','remove']).parse(action), input)),
     startup: (enabled: unknown) => {

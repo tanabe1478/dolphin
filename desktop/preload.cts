@@ -13,6 +13,7 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   create(name: string, model: string, purpose: string, avatarToken?: string): Promise<string>;
   connections(bot: string): Promise<Connections>;
   connect(bot: string, action: z.infer<typeof Action>): Promise<boolean>;
+  mobile(command: import('./mobileControl.ts').MobileCommand): ReturnType<ReturnType<typeof import('./mobileControl.ts').mobileControl>['handle']>;
   startup(enabled?: boolean): Promise<import('./startup.ts').StartupState>;
   chooseWorkspace(): Promise<string[]>;
   changeWorkspace(...args: Parameters<Core['changeWorkspace']>): Promise<boolean>;
@@ -29,6 +30,7 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   onTick(callback: (error: string) => void): () => void;
 };
 const bridge: Bridge = {
+  mobile: command => ipcRenderer.invoke('mobile', command),
   minis: (action,input) => ipcRenderer.invoke('minis',action,input),
   list: () => ipcRenderer.invoke('list'),
   avatar: (bot, reset) => ipcRenderer.invoke('avatar', bot, reset),

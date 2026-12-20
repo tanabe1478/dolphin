@@ -97,6 +97,14 @@ try {
       ipcMain.handle('startup', () => 'on');
     });
     await page.getByRole('button', { name: 'アプリ設定' }).click();
+    await page.getByText('Dolphin Mobile · 接続テスト').waitFor();
+    assert.equal(await page.evaluate(async () => (await window.dolphin.mobile({action:'state'})).state),undefined);
+    await page.getByLabel('PC の HTTPS アドレス').fill('https://pc.demo-test.ts.net');
+    await page.getByLabel('Tailscale ログイン名').fill('test@example.invalid');
+    await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});});
+    await page.getByText('この起動中だけ有効にする').click();
+    await page.getByText('この起動中だけ有効にする').waitFor();
+    assert.equal(await page.evaluate(async () => (await window.dolphin.mobile({action:'state'})).state),undefined);
     const startupBox = await page.getByRole('checkbox', { name: 'ログイン時に自動起動' }).boundingBox();
     assert.ok(startupBox && startupBox.width <= 24 && startupBox.height <= 24, 'Startup checkbox should not stretch like a text field');
     if (packaged) {
