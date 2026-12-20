@@ -690,3 +690,9 @@ nav .run-count { display: inline-block; margin-inline-start: .4rem; background: 
 .model-trigger:has(b) span { overflow:hidden; text-overflow:ellipsis }
 
 nav .approval-link {color:var(--yellow);border:1px solid var(--border-strong);white-space:normal;overflow-wrap:anywhere}
+
+.perspectives { margin-block: .7rem; overflow-wrap: anywhere }
+.perspectives summary { cursor: pointer; color: var(--cyan); font-size: .86rem }
+.perspectives > div { border-inline-start: 2px solid var(--cyan); padding-inline-start: .7rem; margin-block: .7rem }
+.perspectives p { white-space: pre-wrap; unicode-bidi: plaintext; font-size: .9rem }
+.approval ol { padding-inline-start: 1.5rem; overflow-wrap: anywhere }

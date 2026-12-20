@@ -7,7 +7,7 @@ import type { Bridge } from '../desktop/preload.cts';
 import type { Line, Operation } from '../src/activity.ts';
 import type { Progress } from '../src/dolphin.ts';
 import type { Items } from './Inbox.tsx';
-import { Jobs, JobCard } from './Jobs.tsx';
+import { Jobs, JobCard, Perspectives } from './Jobs.tsx';
 import { ModelPicker } from './Settings.tsx';
 import { Rules } from './Connections.tsx';
 import { activeWork, byPriority, headline } from './work.ts';
@@ -297,6 +297,11 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
             <JobCard item={delegated} avatar={recipient && <Avatar bot={recipient}/>} open={() => showOwner(delegated.bot)}/>
           </li>;
           const work = jobs.find(i => i.id === m.job);
+          if (work?.parts && work.batch === m.batch && work.result && !activeWork(work)) return <Message key={m.id} bot={bot}>
+            <small>{m.text.split('\n')[0]}</small>
+            <MarkdownText>{work.result}</MarkdownText>
+            <Perspectives item={work}/>
+          </Message>;
           if (work && (latest.get(m.job) !== m.id || work === top)) return null;
           if (work) return <li className="job-summary" key={work.id}><JobCard item={work} avatar={<Avatar bot={bot}/>} open={() => showJobs(work.id)}/></li>;
         }
@@ -331,7 +336,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       <div className="compose-tools"><ModelPicker bot={bot.id} inference={bot.inference} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
         {!busy && !directJob && <Revise.Provider value={revise}><MiniLibrary/></Revise.Provider>}
         {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
-        {job && top === job && !target && !busy && !job.stop && <button className="guide-target" disabled={pasting || !!shots.length} type="button" onClick={() => {
+        {job && top === job && !target && !busy && !job.stop && !(job.parts && job.phase === 'running') && <button className="guide-target" disabled={pasting || !!shots.length} type="button" onClick={() => {
           setTarget(job.id); document.getElementById('message')?.focus();
         }}>タスクに指示</button>}
         {busy && !directJob && <>

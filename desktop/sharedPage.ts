@@ -117,7 +117,7 @@ function render(view){
   if(pending) nodes.push(row('user',pending.text,'あなた · 送信確認中',null,[],pending.image));
   if(view.partial) nodes.push(row('assistant',view.partial,'Dolphin'));
   busy=view.busy||view.waiting;
-  el('info').textContent=error||(view.waiting?'承認内容を確認中…':busy?'応答中…':'');
+  el('info').textContent=error||(view.waiting?'承認内容を確認中…':busy?'応答中…':view.analysis||'');
   nodes.forEach((node,i)=>{
     const old=log.children[i];if(!old)log.append(node);else if(node!==old)old.replaceWith(node);
   });

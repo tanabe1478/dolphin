@@ -1,3 +1,4 @@
+import { panelProgress, partLabels } from '../src/analysisLabel.ts';
 import React, { useState } from 'react';
 import { byPriority, group, needsHelp, reason, tally, verified, type Work } from './work.ts';
 import type { Items } from './Inbox.tsx';
@@ -12,13 +13,24 @@ const waits = { decision: '回答待ち', permission: '承認待ち', connection
 export const jobLabel = (item: Work) => item.stop ? '停止処理中' : item.status === 'blocked' && item.waitReason ? waits[item.waitReason] : jobLabels[item.status] ?? item.status;
 const time = (at: number) => new Date(at).toLocaleString();
 
+export function Perspectives({ item }: { item: Work }) {
+  if (!item.parts) return null;
+  return <details className="perspectives">
+    <summary>{panelProgress(item)} · 内訳</summary>
+    {item.parts.map(p => <div key={p.focus}>
+      <b>{p.focus}</b> · {p.state ? partLabels[p.state] : item.status === 'running' ? '分析中' : '待機中'}
+      {p.result && <p>{p.result}</p>}
+    </div>)}
+  </details>;
+}
+
 export function JobCard({ item, open, avatar }: { item: Work; open: () => void; avatar?: React.ReactNode }) {
   const held = needsHelp(item);
   return <div className={`work-card${held ? ' attention' : ''}`}>
     <span className="work-title">{avatar}{item.text}</span>
-    <span role="status">{jobLabel(item)} · {tally(item)}確認済み</span>
+    <span role="status">{jobLabel(item)} · {item.parts ? panelProgress(item) : `${tally(item)}確認済み`}</span>
     {item.total && <progress aria-label="確認済みの件数" max={item.total} value={verified(item)}/>}
-    <span className="work-note">{held ? reason(item) : item.status === 'completed' ? item.result : item.note || `最終更新 ${time(item.updated ?? item.at)}`}</span>
+    <span className="work-note">{held ? reason(item) : item.status === 'completed' ? item.result : item.parts ? item.parts.map(p => p.focus).join('・') : item.note || `最終更新 ${time(item.updated ?? item.at)}`}</span>
     <button type="button" aria-label={`${held ? '確認する' : '詳細'}：${item.text.slice(0, 64)}`} onClick={open}>{held ? '確認する' : '詳細'} →</button>
   </div>;
 }
@@ -61,13 +73,15 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
       return <li key={i.id} id={`work-${i.id}`}>
         {i.requestedBy && <small>依頼元：{bots.find(b => b.id === i.requestedBy)?.displayName}</small>}
         {needsHelp(i) && <p className="attention">{reason(i)}</p>}
-        <b>{jobLabel(i)}</b>{i.research && ' · 読み取り専用の調査'} · {time(i.at)} · 第 {i.batch ?? (i.submission ? 1 : 0)} 回
+        <b>{jobLabel(i)}</b>{i.parts ? ' · 分担分析' : i.research && ' · 読み取り専用の調査'} · {time(i.at)} · 第 {i.batch ?? (i.submission ? 1 : 0)} 回
         <details><summary>{i.text.slice(0, 64)}{i.text.length > 64 && '…'}</summary><p>{i.text}</p></details>
         {i.total && <progress aria-label="確認済みの件数" max={i.total} value={count}/>}
-        <small>確認済み {count}{i.total ? ` / ${i.total}` : ''} 件 {i.due && ` · 次回予定 ${time(i.due)}`}</small>
+        {i.parts ? <Perspectives item={i}/> : <small>確認済み {count}{i.total ? ` / ${i.total}` : ''} 件 {i.due && ` · 次回予定 ${time(i.due)}`}</small>}
         <small>更新 {time(i.updated ?? i.at)}</small>
         {i.note && i.note !== i.result && !needsHelp(i) && <p>{i.note}</p>}
-        {!resumable && !ended && !i.stop && <button type="button" onClick={() => onGuide(i.id)}>このタスクに追加指示</button>}
+        {i.parts && resumable && <p>再開時は全担当が再分析します。追加のモデル利用が発生します。</p>}
+        {i.parts && i.phase === 'running' && <small>指示を追加するには一時停止し、再開時に入力してください。</small>}
+        {!resumable && !ended && !i.stop && !(i.parts && i.phase === 'running') && <button type="button" onClick={() => onGuide(i.id)}>このタスクに追加指示</button>}
         {i.result && (!needsHelp(i) || i.result !== reason(i)) && <p>{i.status === 'running' && '前回の報告：'}{i.result}</p>}
         {!!i.receipts?.length && <details><summary>項目別の進捗</summary>{i.receipts.map(r => <p key={r.key}>{r.done ? '確認済み' : r.decision === 'deferred' ? '保留中' : '途中'} · {r.key} ｜ {r.note}</p>)}</details>}
         {!!i.log?.length && <details><summary>実行履歴 · {i.log.length} 件</summary>{i.log.map(l => <div key={l.batch}><p>{time(l.at)} · {jobLabels[l.phase]}<br/>{l.note}</p>{l.conversation && trace(i, l.batch)}</div>)}</details>}
@@ -97,7 +111,7 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
         {!!i.guidance?.length && <details><summary>回答・追加指示の履歴</summary>{i.guidance.map((g, n) => <p key={n}>{g}</p>)}</details>}
         {!ended && !i.stop && <div className="job-actions">
           {!resumable && <button type="button" disabled={busy} onClick={() => void control(i.id, 'pause')}>一時停止</button>}
-          {bots.length > 1 && ['paused', 'blocked'].includes(i.status) && !i.receipts?.some(r => !r.done) && i.waitReason !== 'uncertain' && !(i.pendingCall ?? i.called) && <details><summary>別の Bot に引き継ぐ</summary>
+          {!i.parts && bots.length > 1 && ['paused', 'blocked'].includes(i.status) && !i.receipts?.some(r => !r.done) && i.waitReason !== 'uncertain' && !(i.pendingCall ?? i.called) && <details><summary>別の Bot に引き継ぐ</summary>
             <form onSubmit={e => { e.preventDefault(); void transfer(i, String(new FormData(e.currentTarget).get('recipient'))); }}>
               <small>依頼内容・進捗・過去の報告・追加指示を引き継ぎます。元の担当は実行せず、選んだ Bot のモデル・記憶・MCP 権限で続行します。未照合の項目がある場合は移せません。</small>
               <label>引き継ぎ先<select name="recipient" required defaultValue=""><option value="" disabled>担当を選択</option>

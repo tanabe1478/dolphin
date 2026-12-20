@@ -358,7 +358,7 @@ async function start() {
     try {
       const { wake, completed } = await interact(async core => {
         const workers = new Map((await core.inbox()).map(i => [i.id, i.log?.length ?? 0]));
-        const wake = await core.tick(() => { if (!win.isDestroyed()) win.webContents.send('tick', ''); });
+        const wake = await core.tick(() => { notifyDesktop(); shared.refresh(); });
         const completed = [
           ...(await core.inbox()).filter(i => (i.log?.length ?? 0) > (workers.get(i.id) ?? 0) && !['partial', 'retry'].includes(i.status)),
         ];

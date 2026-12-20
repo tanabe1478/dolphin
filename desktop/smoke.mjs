@@ -346,6 +346,25 @@ try {
     await page.getByText('キャンセル', { exact: true }).click();
     await page.getByRole('button', { name: 'タスクをキャンセルする' }).click();
     await page.getByText('キャンセル済み', { exact: true }).waitFor();
+    await desktop.evaluate(({ ipcMain }, bot) => {
+      const item={bot,id:'split',kind:'worker',text:'資料を分担分析',status:'pending',research:true,
+        parts:[{focus:'コストの評価'},{focus:'運用性の評価'}]};
+      for(const name of ['inbox','timeline','decide'])ipcMain.removeHandler(name);
+      ipcMain.handle('inbox',()=>[item]);
+      ipcMain.handle('timeline',()=>({rows:item.result?[{id:'report',role:'assistant',job:'split',batch:1,text:'分担分析の報告'}]:[],pending:[],running:false}));
+      ipcMain.handle('decide',(_,owner,key,approved)=>{
+        if(owner!==bot||key!=='split'||!approved)throw Error('unexpected analysis decision');
+        Object.assign(item,{status:'completed',phase:'completed',batch:1,conversation:23,result:'統合された結論'});
+        for(const part of item.parts)Object.assign(part,{state:'done',result:part.focus+'の詳細'});
+      });
+    },bot);
+    await page.getByRole('button', { name: /Inbox/ }).click();
+    await page.getByRole('button', { name: /あおい さん · 承認待ち 1 件を確認/ }).click();
+    await page.locator('.approval').getByText('コストの評価').waitFor();
+    await page.getByRole('button',{name:'分担分析を開始'}).click();
+    await page.locator('.conversation').getByText('統合された結論').waitFor();
+    await page.locator('.conversation .perspectives summary').click();
+    await page.locator('.conversation').getByText('運用性の評価の詳細').waitFor();
     await desktop.evaluate(({ ipcMain }, { id, avatar }) => {
       const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断したタスク' };
       const model = { provider: 'openai-codex', modelId: 'gpt-5.6-sol' };

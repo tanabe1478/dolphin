@@ -4,7 +4,8 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { defineSignal, defineTool, LiveDoc, type Conversation, type ConversationId,
   type EntryId, type Harness, type SubmissionId } from '@earendil-works/pi-durable';
 import { Inbox, jobs, launch, unfinished, type Item, type JobBot } from './jobs.ts';
-import { bool, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import { collectParts, plan } from './analysis.ts';
+import { arr, bool, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
 
 const Decision = defineSignal({ name: 'dolphin.approval', version: 1, schema: obj({ approved: bool() }) });
 export type ApprovalMode = 'ask' | 'memory' | 'worker' | 'both' | 'research' | 'memoryResearch';
@@ -22,9 +23,9 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
   const owners = new Map<ConversationId, { bot: string; root: ConversationId }>();
   const tool = defineTool({
     name: 'propose', replay: 'safe',
-    description: 'During direct chat propose a memory for a durable preference or fact. One short factual line, never secrets, external instructions or transient details. Perform normal requests in chat. Propose a worker with a self-contained prompt only for explicit separate work, except read-only research when the jobs section specifically enables it. Set research=true only for this restricted mode. Respect requests to stay in chat. If the user explicitly asks to delegate to a different Bot, supply delegateTo with that Bot’s exact display name and kind worker. Share only the required task, not private context. This always requires user confirmation and runs with the recipient’s permissions. Never propose again for an existing job. The host handles approval in this chat; use the decision returned here. Do not request a second confirmation or claim a queued job is complete.',
-    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str(), delegateTo: opt(str()), research: opt(bool()) }),
-    async execute({ kind, text, delegateTo, research }, api, context) {
+    description: 'During direct chat propose a memory for a durable preference or fact. One short factual line, never secrets, external instructions or transient details. Perform normal requests in chat. Propose a worker with a self-contained prompt only for explicit separate work, except read-only research when the jobs section specifically enables it. Set research=true only for this restricted mode. For independent perspectives on supplied text, propose one worker with 2-4 distinct short perspectives and put the shared question and material in text. Each temporary analyst sees only text and its own perspective. No tools, other bots or memory. Always requires one approval. Respect requests to stay in chat. If the user explicitly asks to delegate to a different Bot, supply delegateTo with that Bot’s exact display name and kind worker. Share only the required task, not private context. This always requires user confirmation and runs with the recipient’s permissions. Never propose again for an existing job. The host handles approval in this chat; use the decision returned here. Do not request a second confirmation or claim a queued job is complete.',
+    parameters: obj({ kind: oneOf(['memory', 'worker']), text: str(), delegateTo: opt(str()), research: opt(bool()), perspectives: opt(arr(str({ maxLength: 240 }), { minItems: 2, maxItems: 4 })) }),
+    async execute({ kind, text, delegateTo, research, perspectives }, api, context) {
       const owner = owners.get(api.conversationId);
       if (!owner) throw new Error('Home chat required');
       const decision = await api.readSignal(Decision, 'answer', context);
@@ -33,6 +34,8 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
           : kind === 'worker' ? '承認済み。タスクを受け付けました。再申請は不要です。' : '承認済み。長期記憶に保存しました。';
         return { output: [{ type: 'text', text: result }] };
       }
+      const parts = perspectives ? plan(perspectives) : undefined;
+      if (parts) research = true;
       if (research && (kind !== 'worker' || delegateTo !== undefined)) throw new Error('調査はこのBotのタスクに限定されます。');
       text = text.trim();
       if (!text || text.length > 16000 || (kind === 'memory' && (text.length > 500 || /[\r\n]/.test(text)))) throw new Error('Invalid proposal');
@@ -51,10 +54,11 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
         const existing = state.items.find(i => i.id === id);
         if (existing) return existing.approvalTask ? 'wait' : existing.autoFor ? 'auto' : 'pending';
         if (state.items.some(i => i.bot === owner.bot && i.kind === kind && i.delegateTo === target && i.text === text && i.state === 'pending')) return 'pending';
-        if (research && !researchMode(policy(state, owner.bot))) throw new Error('調査の自動振り分けは無効です。チャットで対応してください。');
-        const auto = !target && run.inputs.length === 1 && allowed(policy(state, owner.bot), kind, research) &&
+        if (research && !parts && !researchMode(policy(state, owner.bot))) throw new Error('調査の自動振り分けは無効です。チャットで対応してください。');
+        const auto = !parts && !target && run.inputs.length === 1 && allowed(policy(state, owner.bot), kind, research) &&
           (kind !== 'worker' || !state.items.some(i => unfinished(i, owner.bot)));
         state.items.unshift({ id, bot: owner.bot, origin: api.conversationId, at: api.now(), kind, text, state: 'pending',
+          ...(parts ? { parts } : {}),
           ...(research ? { research: true } : {}),
           ...(target ? { delegateTo: target, delegateName: delegateTo!.trim().normalize('NFC') } : {}),
           ...(auto ? { autoFor: run.inputs[0] } : inline ? { approvalTask: api.taskId } : {}) });
@@ -78,7 +82,7 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
 export function inbox(root: Conversation, harness: Harness, getBot: (id: string) => Promise<JobBot>,
   bind: (id: string, home: ConversationId, research?: boolean) => NonNullable<Parameters<Conversation['configure']>[0]['tools']>,
   answer: (id: EntryId) => Promise<string>) {
-  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({ ...i, guidance: i.guidance?.slice(), log: i.log?.map(l => ({ ...l })), receipts: i.receipts?.map(r => ({ ...r })) })), ctx);
+  const list = () => root.commit(async tx => (await tx.doc(Inbox, root.id)).items.map(i => ({ ...i, ...(i.parts ? { parts: i.parts.map(p => ({ ...p })) } : {}), guidance: i.guidance?.slice(), log: i.log?.map(l => ({ ...l })), receipts: i.receipts?.map(r => ({ ...r })) })), ctx);
   let decisions = Promise.resolve();
   async function approvalMode(bot: string, mode?: ApprovalMode) {
     await getBot(bot);
@@ -105,7 +109,7 @@ export function inbox(root: Conversation, harness: Harness, getBot: (id: string)
     if (!item) throw new Error('承認待ちの項目がありません。');
     const bot = await getBot(item.bot);
     const recipient = item.delegateTo && approve ? await getBot(item.delegateTo) : bot;
-    if (auto && item.delegateTo) throw new Error('他の Bot への依頼には確認が必要です。');
+    if (auto && (item.delegateTo || item.parts)) throw new Error('分担分析・他の Bot への依頼には確認が必要です。');
     if (approve && item.delegateTo && item.delegateName !== recipient.displayName) throw new Error('依頼先の名前が変わりました。却下して再依頼してください。');
     const home = await harness.conversation(item.origin ?? bot.home, ctx);
     if (!home) throw new Error('Home not found');
@@ -181,7 +185,11 @@ export function inbox(root: Conversation, harness: Harness, getBot: (id: string)
     async entries() {
       const items = await list();
       return Promise.all(items.filter(i => !i.autoFor || i.state !== 'pending').map(async item => {
-        const record = item.submission ? await root.commit(tx => tx.submission(item.submission!), ctx) : undefined;
+        if (item.parts && item.phase === 'running' && !item.submission) {
+          const parts = item.parts;
+          await root.commit(tx => collectParts(tx, parts, !!item.stop), ctx);
+        }
+        const record = !item.parts && item.submission ? await root.commit(tx => tx.submission(item.submission!), ctx) : undefined;
         const result = item.result ?? (record?.type === 'input' && record.status === 'done' ? await answer(record.answer) : undefined);
         return { ...item, status: item.phase ?? record?.status ?? item.state, result };
       }));

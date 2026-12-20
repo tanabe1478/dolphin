@@ -1,3 +1,4 @@
+import {panelNotice,panelProgress,partLabels} from '../src/analysisLabel.ts';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {jobRevision,unfinished,type Item} from '../src/jobs.ts';
@@ -22,9 +23,9 @@ function proposal(item:Item,entries:Item[],displayName:string):Omit<ActivityCard
   const {bot,text}=item;
   const memory=item.kind==='memory';
   const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
-  const effect=memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
+  const effect=item.parts?[panelNotice(item.parts),...item.parts.map((p,i)=>`${i+1}. ${p.focus}`)].join('\n'):memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
     `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
-  return {section:'inbox',title:`${displayName} · ${memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
+  return {section:'inbox',title:`${displayName} · ${item.parts?'分担分析':memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
     actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')};
 }
 
@@ -32,11 +33,13 @@ function proposal(item:Item,entries:Item[],displayName:string):Omit<ActivityCard
 export async function mobileRooms(core:Core){
   const [bots,entries]=await Promise.all([core.list(),core.approvalContext()]);
   return bots.flatMap(bot=>[undefined,...bot.threads??[]].map(thread=>{
-    const pending=entries.filter(i=>i.state==='pending'&&i.bot===bot.id&&(i.origin??bot.home)===(thread?.home??bot.home));
+    const local=entries.filter(i=>i.bot===bot.id&&(i.origin??bot.home)===(thread?.home??bot.home));
+    const pending=local.filter(i=>i.state==='pending');
+    const panel=local.find(i=>i.parts&&i.phase==='running');
     const item=pending.find(i=>i.approvalTask)??pending[0];
     const card=item&&proposal(item,entries,bot.displayName);
     return {bot:bot.id,thread:thread?.key,label:`${bot.displayName} / ${thread?.title??'ホーム'}`,inference:bot.inference,
-      pending:pending.length,approval:card?{...card,token:digest([item.id,item.bot,card])}:undefined};
+      analysis:panel?(panel.submission?'結果を統合中':`分担分析中 · ${panel.parts!.length} 担当`):undefined,pending:pending.length,approval:card?{...card,token:digest([item.id,item.bot,card])}:undefined};
   }));
 }
 
@@ -72,11 +75,17 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
       const question=!!questions.length||receipts.some(r=>r.decision==='deferred');
       const held=['paused','blocked','unverified','failed'].includes(item.status);
       const working=['running','queued','partial','retry'].includes(item.status);
-      const actions:Operation[]=item.stop?[]:held?['resume','cancel']:working?['guide','pause','cancel']:[];
-      const detail=[...questions.map(q=>`回答待ち：${q.note}`),item.pendingCall?'未照合の外部操作があります。再開前に PC で確認してください。':'',item.note,item.result].filter(Boolean).join('\n');
-      add(id,revision,{section:'jobs',title:`${name(bot)} · ${item.research?'調査':'タスク'}`,text,at:item.updated??item.at,
+      const inPanel=!!item.parts&&item.phase==='running';
+      const actions:Operation[]=item.stop?[]:held?['resume','cancel']:inPanel?['pause','cancel']:working?['guide','pause','cancel']:[];
+      const perspectives=item.parts?.map(p=>{
+        const status=p.state?partLabels[p.state]:inPanel?'分析中':'待機中';
+        const excerpt=p.result&&p.result.length>300?p.result.slice(0,300)+'…（全文は PC）':p.result;
+        return `${p.focus} · ${status}`+(excerpt?'\n'+excerpt:'');
+      }).join('\n');
+      const detail=[perspectives,item.parts&&held?'再開すると全担当が再分析します。追加のモデル利用が発生します。':'',...questions.map(q=>`回答待ち：${q.note}`),item.pendingCall?'未照合の外部操作があります。再開前に PC で確認してください。':'',item.note,item.result].filter(Boolean).join('\n');
+      add(id,revision,{section:'jobs',title:`${name(bot)} · ${item.parts?'分担分析':item.research?'調査':'タスク'}`,text,at:item.updated??item.at,
         status:item.stop?'停止処理中':labels[item.status]??item.status,attention:held,question,
-        progress:`確認済み ${receipts.filter(r=>r.done).length}${item.total?' / '+item.total:''} 件`,
+        progress:item.parts?panelProgress(item):`確認済み ${receipts.filter(r=>r.done).length}${item.total?' / '+item.total:''} 件`,
         actions:detail.length>16000?[]:item.pendingCall?actions.filter(a=>a!=='resume'):actions,detail:detail.length>16000?detail.slice(0,16000)+'… 続きと操作は PC で確認してください。':detail},
         (op,answer)=>{
           if(op==='guide'&&answer)return core.guideJob(bot,id,answer,revision);

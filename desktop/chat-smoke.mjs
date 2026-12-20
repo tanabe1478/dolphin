@@ -10,7 +10,8 @@ const host=new URL(origin).host;
 const rows=[{id:'1',role:'user',text:'PCで開始'}];
 let calls=0, received;
 rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ図表","views":[{"type":"table","title":"検証","columns":["項目"],"rows":[["みかん"],["りんご"]]}]}\n```'});
-let device,inline;
+let device,inline,analysis;
+const otherRows=[{id:'4',role:'user',text:'別の会話'}];
 const inference={model:'demo/think',value:'default',options:['default','low','high']};
 const decisions=[];
 const sample=[{section:'inbox',token:'a'.repeat(64),title:'テスト · 長期記憶',at:1,text:'短い回答',detail:'記憶に保存',status:'承認待ち',attention:true,actions:['approve','reject']},
@@ -21,7 +22,7 @@ const start=()=>shareChat(origin,{bot:'demo'},'PC / 会話',{
     return sample.filter(card=>!decisions.some(d=>d.token===card.token));
   },
   effort:async(target,info,value)=>{assert.equal(target.bot,'demo');inference.value=value;},
-  rooms:async()=>[{bot:'demo',inference,label:'ホーム'},{bot:'another',label:'別のBot',pending:inline?1:0,approval:inline}],read:async t=>({rows:t.bot==='demo'?rows:[{id:'4',role:'user',text:'別の会話'}],partial:'',running:false,waiting:false}),
+  rooms:async()=>[{bot:'demo',inference,label:'ホーム'},{bot:'another',label:'別のBot',pending:inline?1:0,approval:inline,analysis}],read:async t=>({rows:t.bot==='demo'?rows:otherRows,partial:'',running:false,waiting:false}),
   send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['data:image/png;base64,'+image]:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
 },0,device,d=>{device=d;});
 let service=await start();
@@ -125,7 +126,7 @@ try {
   await page.getByRole('button',{name:'チャット'}).click();
   await page.getByText('PCで開始').waitFor();
   await page.getByLabel('メッセージ').fill('未送信の下書き');
-  inline={...sample[0],token:'c'.repeat(64),text:'別会話の承認内容'};
+  inline={...sample[0],token:'c'.repeat(64),text:'別会話の承認内容',title:'別のBot · 分担分析',detail:'1. コストの評価、2. 運用性の評価'};
   await service.refresh();
   const jump=page.getByRole('button',{name:/承認待ち 1 件 · 別のBot を開く/});
   await jump.waitFor();
@@ -133,15 +134,21 @@ try {
   await jump.click();
   const card=page.getByRole('region',{name:'この会話の承認待ち'});
   await card.getByText(inline.text).waitFor();
+  await card.getByText(/コストの評価/).waitFor();
   await card.getByRole('button',{name:'承認',exact:true}).click();
   assert.equal(decisions.length,2);
   await card.getByRole('button',{name:'確定：承認'}).click();
   await page.getByText('承認しました。').waitFor();
   await card.waitFor({state:'detached'});
   assert.equal(decisions.length,3);
+  analysis='結果を統合中';await service.refresh();
+  await page.locator('#info').getByText(analysis).waitFor();
+  analysis=undefined;otherRows.push({role:'assistant',id:'combined',text:'分担分析の結論'});
+  await service.refresh();await page.getByText('分担分析の結論').waitFor();
   await page.locator('#rooms').selectOption({index:0});
   await page.getByText('PCで開始').waitFor();
   assert.equal(await page.getByLabel('メッセージ').inputValue(),'未送信の下書き');
+  assert.equal(await page.getByText('分担分析の結論').count(),0);
   assert.equal(calls,2);assert.deepEqual(errors,[]);
   console.log('Device pairing, switching, server restart, reconnect, charts, image previews, Inbox, in-chat approval, draft preservation and jobs passed');
 } finally {await browser?.close();service.stop();}

@@ -75,7 +75,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
     if (!toolsOnly && ['dolphin.report', 'dolphin.event'].includes(entry.kind)) {
       const data = object(entry.data);
       const text = typeof entry.data === 'string' ? entry.data : data.text;
-      if (typeof text === 'string') rows.push({ id: key, role: 'event', text,
+      if (typeof text === 'string') rows.push({ id: key, role: entry.kind === 'dolphin.report' && data.analysis === true ? 'assistant' : 'event', text,
         job: typeof data.job === 'string' ? data.job : undefined, batch: typeof data.batch === 'number' ? data.batch : undefined });
     }
     for (const message of entry.model ?? []) {

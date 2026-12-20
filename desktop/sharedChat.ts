@@ -13,7 +13,7 @@ import { html, css, script } from './sharedPage.ts';
 import type { Line } from '../src/activity.ts';
 
 export type Target = { bot:string; thread?:string };
-type Room=Target & {label:string;inference?:EffortInfo;pending?:number;approval?:ActivityCard};
+type Room=Target & {label:string;inference?:EffortInfo;pending?:number;analysis?:string;approval?:ActivityCard};
 export type SharedActions = {
   effort?(target:Target,info:EffortInfo,value:string,active:()=>boolean):Promise<void>;
   activity?(input:ActivityRequest,active:()=>boolean):Promise<ActivityCard[]>;
@@ -111,7 +111,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
         rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile,images});
       }
       previews=available;
-      const snapshot={type:'view',room,inference:selected.inference,approval:selected.approval,
+      const snapshot={type:'view',room,inference:selected.inference,approval:selected.approval,analysis:selected.analysis,
         rooms:rooms.map(r=>({id:roomId(r),label:r.label,pending:r.pending??0})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
       const data=JSON.stringify(snapshot);
       if(previous!==data){

@@ -259,9 +259,10 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       async approvalContext(){
         return root.commit(async tx=>{
           const {items}=await tx.doc(Inbox,root.id);
-          if(!items.some(i=>i.state==='pending'&&!i.autoFor))return [];
+          if(!items.some(i=>i.state==='pending'&&!i.autoFor||i.parts&&i.phase==='running'))return [];
           return items.filter(i=>!i.mergedInto&&(i.state==='pending'?!i.autoFor:unfinished(i,i.bot))).map(i=>({
             id:i.id,bot:i.bot,origin:i.origin,at:i.at,text:i.text,kind:i.kind,state:i.state,approvalTask:i.approvalTask,
+            parts:i.parts?.map(({focus,state})=>({focus,state})),submission:i.submission,
             delegateTo:i.delegateTo,delegateName:i.delegateName,research:i.research,requestedBy:i.requestedBy,conversation:i.conversation,phase:i.phase,
           }));
         },ctx);
