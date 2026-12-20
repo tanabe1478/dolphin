@@ -86,11 +86,11 @@ function BatchTrace({ bot, job, batch }: { bot: string; job: string; batch: numb
   </details>;
 }
 
-export function Chat({ bot, reports, visible, items, revision, refresh, setActive, activity, setActivity, thread, openThread, bots, showOwner }: {
+export function Chat({ bot, reports, restartCard, visible, items, revision, refresh, setActive, activity, setActivity, thread, openThread, bots, showOwner }: {
   bots: Bot[]; showOwner: (id: string) => void;
   thread?: NonNullable<Bot['threads']>[number]; openThread: (key?: string) => void;
   activity: boolean; setActivity: (value: boolean) => void;
-  bot: Bot; reports: Runs; visible: boolean; items: Items; revision: number; refresh: () => void;
+  restartCard: React.ReactNode; bot: Bot; reports: Runs; visible: boolean; items: Items; revision: number; refresh: () => void;
   setActive: (id: string, active: boolean) => void;
 }) {
   const [draft, edit] = useState('');
@@ -264,7 +264,7 @@ export function Chat({ bot, reports, visible, items, revision, refresh, setActiv
       </li>}
     </ol>
     </Revise.Provider>
-    <RunReports runs={reports} refresh={refresh}/>
+    {restartCard || <RunReports runs={reports} refresh={refresh}/>}
     {top && <JobCard item={top} avatar={owner && <><Avatar bot={owner}/>{owner.id !== bot.id && `${owner.displayName} · `}</>}
       open={() => top.bot === bot.id ? showJobs(top.id) : showOwner(top.bot)}/>}
     <div role="alert">{error}</div><div className="chat-notice" role="status">{notice}</div>

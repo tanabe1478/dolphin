@@ -23,6 +23,8 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   models(): Promise<string[]>;
   runs(only?: 'all'|'unread'): ReturnType<Core['runs']>;
   onOpenInbox(callback: () => void): () => void;
+  onRestartOffer(callback: (card: import('./restart.ts').Offer) => void): () => void;
+  decideRestart(key: string, approve: boolean): Promise<boolean>;
   onTick(callback: (error: string) => void): () => void;
 };
 const bridge: Bridge = {
@@ -79,6 +81,12 @@ const bridge: Bridge = {
     const listener = () => callback();
     ipcRenderer.on('openInbox', listener);
     return () => { ipcRenderer.removeListener('openInbox', listener); };
+  },
+  decideRestart: (key, approve) => ipcRenderer.invoke('decideRestart', key, approve),
+  onRestartOffer(callback) {
+    const listener = (_: unknown, card: import('./restart.ts').Offer) => callback(card);
+    ipcRenderer.on('restartOffer', listener);
+    return () => { ipcRenderer.removeListener('restartOffer', listener); };
   },
   onTick(callback) {
     const listener = (_: unknown, error: string) => callback(error);

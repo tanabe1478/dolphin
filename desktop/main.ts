@@ -1,3 +1,4 @@
+import { restartGate } from './restart.ts';
 import { miniStore } from './miniStore.ts';
 import { avatar, chooseAvatar, saveAvatar } from './avatar.ts';
 import { startup } from './startup.ts';
@@ -19,6 +20,8 @@ const services = connectorStore(base);
 const url = pathToFileURL(join(import.meta.dirname, '../ui/index.html')).href;
 let tray: Tray;
 let quitting = false;
+let relaunch = false;
+let restart: ReturnType<typeof restartGate>;
 let confirmMcp: ConfirmMcp | undefined;
 let timer: NodeJS.Timeout | undefined;
 let queue = Promise.resolve();
@@ -41,7 +44,7 @@ function useCore<T>(work: Work<T>, tick = false) {
   const job = queue.then(async () => {
     const readers: Promise<void>[] = [];
     const runtime = ModelRuntime.create();
-    const opening = runtime.then(models => openDolphin(base, models, tick ? 'desktop' : 'interactive', services.grants, confirmMcp));
+    const opening = runtime.then(models => openDolphin(base, models, tick ? 'desktop' : 'interactive', services.grants, confirmMcp, restart.offer));
     if (tick) active = { core: opening, readers };
     let core: Core | undefined;
     try {
@@ -87,7 +90,14 @@ async function start() {
   const text = z.string().trim().min(1).max(64000);
   // Keep only the selected, normalized PNG in the main process until creation.
   let draftAvatar: { token: string; png: Buffer } | undefined;
+  restart = restartGate(card => {
+    if (!quitting && !win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('restartOffer', card);
+  }, mode => {
+    relaunch = mode === 'restart';
+    app.quit();
+  });
   const handlers = {
+    decideRestart: (key: unknown, approve: unknown) => !quitting && restart.decide(z.uuid().parse(key), z.boolean().parse(approve)),
     minis: (action: unknown, input: unknown) => useCore(() => miniStore(base, z.enum(['list','save','remove']).parse(action), input)),
     startup: (enabled: unknown) => {
       if (process.platform !== 'win32' || !app.isPackaged) return 'unsupported';
@@ -244,9 +254,16 @@ async function start() {
     mcpTools: (bot: unknown) => useCore(core => core.mcpTools(id.parse(bot))),
     chat: async (bot: unknown, message: unknown, request: unknown, delivery: unknown, thread: unknown) => {
       const key = z.uuid().parse(request);
-      const answer = await interact(core => core.chat(id.parse(bot), text.parse(message), randomUUID(), progress => {
-        if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
-      }, z.enum(['followUp', 'steer']).parse(delivery), z.uuid().optional().parse(thread)), true);
+      const target = id.parse(bot), room = z.uuid().optional().parse(thread);
+      const answer = await restart.chat(target, room, async requestId => {
+        if (message === '/restart') {
+          if (!restart.offer('restart', requestId)) throw new Error('すでに再起動の確認待ちです。');
+          return '';
+        }
+        return interact(core => core.chat(target, text.parse(message), requestId, progress => {
+          if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
+        }, z.enum(['followUp', 'steer']).parse(delivery), room), true);
+      });
       if (answer) setTimeout(poll, 200);
       return answer;
     },
@@ -326,7 +343,10 @@ else {
     if (quitting) return;
     quitting = true;
     clearTimeout(timer);
-    void queue.then(() => app.exit(0));
+    void queue.then(() => {
+      if (relaunch) app.relaunch({ args: process.argv.slice(1).filter(arg => arg !== '--tray') });
+      app.exit(0);
+    });
   });
   app.whenReady().then(start).catch(error => { console.error(error); app.exit(1); });
 }

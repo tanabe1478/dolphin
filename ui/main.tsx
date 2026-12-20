@@ -1,3 +1,4 @@
+import type { Offer } from '../desktop/restart.ts';
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Bridge } from '../desktop/preload.cts';
@@ -17,6 +18,22 @@ function App() {
   const [rooms, setRooms] = useState<Data<'groups'>>([]);
   const [bots, setBots] = useState<Data<'list'>>([]);
   const [models, setModels] = useState<string[]>([]);
+  const [offer, setOffer] = useState<Offer>();
+  const [closing, setClosing] = useState(false);
+  useEffect(() => api.onRestartOffer(setOffer), []);
+  useEffect(() => {
+    if (!offer) return;
+    const timer = setTimeout(() => setOffer(undefined), 300000);
+    return () => clearTimeout(timer);
+  }, [offer]);
+  async function decideRestart(approve: boolean) {
+    if (!offer) return;
+    setOffer(undefined);
+    try {
+      if (await api.decideRestart(offer.key, approve)) setClosing(true);
+      else if (approve) setError('確認期限が切れました。再度依頼してください。');
+    } catch { setError('再起動の確認に失敗しました。'); }
+  }
   const [view, setView] = useState('');
   const [revision, update] = useState(0);
   const refresh = useCallback(() => update(n => n + 1), []);
@@ -158,7 +175,7 @@ function App() {
         {(panel === 'チャット' ? ['設定'] : ['チャット', '自動実行', 'MCP', '設定']).map(name => <button key={name} type="button"
           aria-pressed={panel === name} onClick={() => { setActivity(false); setPanel(name); }}>{name}</button>)}
       </div>}</header>
-      <div role="alert">{error || warning}</div>
+      <div role="alert">{closing ? '処理が終わり次第、Dolphin を終了します…' : error || warning}</div>
       {bot && panel === '自動実行' && <Rules key={bot.id} bot={bot.id} revision={revision}/>}
       {bot && panel === '設定' && <BotSettings key={bot.id} bot={bot.id} avatar={bot.avatar} models={models} refresh={refresh}/>}
       {bot && panel === 'MCP' && <Connections key={bot.id} bot={bot.id} nameFor={nameFor}/>}
@@ -185,6 +202,13 @@ function App() {
         <button disabled={creating || picking || !models.length} type="submit">Bot を作成</button>
       </form>}
       {bots.flatMap(b => [undefined, ...b.threads ?? []].map(t => <Chat key={`${b.id}:${t?.key ?? ''}`} bot={b} thread={t}
+        restartCard={offer && offer.bot === b.id && offer.thread === t?.key && <section className="run-reports" aria-label="Dolphin の再起動確認">
+          <strong>{offer.mode === 'restart' ? 'Dolphin を再起動しますか？' : '更新のため Dolphin を終了しますか？'}</strong>
+          <p>処理が終わるまで待ちます。未送信の下書きは失われます。確認期限は5分です。
+            {offer.mode === 'exitForUpdate' && ' 再起動は別の更新プログラムに任せます。更新待機中でなければ終了のみです。'}</p>
+          <button type="button" className="secondary" onClick={() => void decideRestart(false)}>キャンセル</button>{' '}
+          <button type="button" onClick={() => void decideRestart(true)}>{offer.mode === 'restart' ? 'Dolphin を再起動' : '更新のため終了'}</button>
+        </section>}
         reports={unread.filter(r => r.bot === b.id)} visible={b.id === view && panel === 'チャット' && t?.key === selected?.key} items={items} revision={revision}
         bots={bots} showOwner={id => { openThread(id); setActivity(true); }} openThread={key => openThread(b.id, key)} setActive={setActive} refresh={refresh} activity={activity} setActivity={setActivity}/>))}
     </main>

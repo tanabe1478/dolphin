@@ -202,3 +202,24 @@ test('missed schedules for one bot run separately; reporting and notification fl
     } finally { await host.close(); }
   } finally { clock.mockRestore(); await rm(base,{recursive:true,force:true}); }
 });
+
+test('restart offer is restricted to direct desktop inputs, never cron', async () => {
+  const { base, models, faux, write } = await fixture();
+  const offer = vi.fn(() => true);
+  const app = await openDolphin(base, models, 'desktop', undefined, undefined, offer);
+  const clock = vi.spyOn(Date, 'now');
+  const call = () => fauxAssistantMessage([fauxToolCall('request_restart', { mode:'restart' })], { stopReason:'toolUse' });
+  const start = Date.parse('2030-01-01T00:00:00Z');
+  try {
+    clock.mockReturnValue(start);
+    await write('automations.json', [{ id:'demo',bot:'demo',type:'cron',timezone:'UTC',cron:'1 0 * * *',prompt:'report' }]);
+    await app.tick();
+    faux.setResponses([call(),fauxAssistantMessage('not permitted'),call(),fauxAssistantMessage('check card')]);
+    clock.mockReturnValue(start+60000);
+    await app.tick();
+    expect((await app.runs())[0].text).toBe('not permitted');
+    expect(offer).not.toHaveBeenCalled();
+    await app.chat('demo','Dolphinを再起動して','direct');
+    expect(offer).toHaveBeenCalledExactlyOnceWith('restart','direct');
+  } finally { clock.mockRestore(); await app.close(); await rm(base,{recursive:true,force:true}); }
+});

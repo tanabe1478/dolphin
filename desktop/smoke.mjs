@@ -39,6 +39,12 @@ try {
     await page.getByLabel('モデル').selectOption({ index: 1 });
     await page.getByLabel('役割').fill('テスト');
     await page.getByRole('button', { name: 'Bot を作成', exact: true }).click();
+    await page.getByLabel('メッセージ').fill('/restart');
+    await page.getByLabel('メッセージ').press('Control+Enter');
+    const restartCard = page.getByRole('region', { name: 'Dolphin の再起動確認' });
+    await restartCard.getByRole('button', { name: 'Dolphin を再起動' }).waitFor();
+    await restartCard.getByRole('button', { name: 'キャンセル' }).click();
+    await restartCard.waitFor({ state: 'detached' });
     await page.getByLabel('メッセージ').fill('こんにちは');
     const switcher = page.locator('.model-trigger');
     await switcher.click();
