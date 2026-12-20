@@ -369,26 +369,28 @@ try {
         '<button key="add" onClick={()=>set(n+1)}>追加する</button>',
         '<progress value={n} max={10}/>',
       ].join('\n');
-      let sentImage;
+      let sentImage, imageKey, replyKey;
       ipcMain.handle('chat', async (event, target, message, request, delivery, thread, images) => {
         if (target === id && message === '' && images?.length === 1 && images[0].startsWith('iVBOR')) {
+          imageKey = `chat:${request}`;
           sentImage = 'data:image/png;base64,'+images[0]; return 'received';
         }
         if (target === id && message === '時間のかかる作業') return delayed;
         if (target !== 'second') throw new Error('unexpected proposal');
+        replyKey = `chat:${request}`;
         event.sender.send('progress', request, { text: partial, tools: [] });
         await new Promise(resolve => ipcMain.once('smoke-finish-answer', resolve));
         answered = true; return '別のBotの応答';
       });
       ipcMain.handle('stopChat', () => release('停止'));
       ipcMain.handle('timeline', (_, target) => ({ running: false, rows: target === id ? [
-        ...(sentImage ? [{ id:'screenshot', role:'user', text:'', images:[sentImage] }] : []),
+        ...(sentImage ? [{ id:imageKey, role:'user', text:'', images:[sentImage] }] : []),
         { id: '1', role: 'tools', calls: [
           { id: 'tool', state: 'ok', name: 'bash', input: 'command: •••', ms: 150, result: '応答 13 文字' },
           { id: 'failed', state: 'error', name: 'bash', input: 'command: •••', result: 'エラー' },
         ] },
         { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
-      ] : answered ? [{ id: '3', role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: partial + '\n---\n<text>参加者 {n} 人</text>\n```' }] : [] }));
+      ] : answered ? [{ id: replyKey, role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: partial + '\n---\n<text>参加者 {n} 人</text>\n```' }] : [] }));
     }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
     await page.getByRole('button', { name: /Inbox/ }).click();
     await page.getByRole('button', { name: /あおい さん/ }).click();
@@ -430,8 +432,25 @@ try {
     await page.getByAltText('送信した画像 1').waitFor();
     await shotPreview.waitFor({ state:'detached' });
     await page.getByLabel('メッセージ').fill('時間のかかる作業');
+    // No persisted text row is returned for this request. Observe both DOM commits.
+    const order = page.locator('.conversation').evaluate(log => new Promise(resolve => {
+      const states = [];
+      const observer = new MutationObserver(() => {
+        const user = [...log.querySelectorAll('.user')].find(el => el.textContent.includes('時間のかかる作業'));
+        const status = log.querySelector('.assistant [role=status]');
+        if (user || status) states.push(user ? (status ? 'both' : 'user') : 'status');
+        if (status) {
+          observer.disconnect();
+          resolve([states[0], user?.nextElementSibling?.contains(status)]);
+        }
+      });
+      observer.observe(log, { subtree:true, childList:true });
+    }));
     await page.getByRole('button', { name: '送信 ↑' }).click();
     await page.getByRole('button', { name: '応答を停止' }).waitFor();
+    await page.locator('.assistant [role=status]').waitFor();
+    assert.deepEqual(await order, ['user',true]);
+    assert.equal(await page.getByAltText('送信した画像 1').count(),1);
     await page.getByRole('button', { name: 'もう一人' }).click();
     await page.getByLabel('メッセージ').fill('すぐ終わる作業');
     await page.getByRole('button', { name: '送信 ↑' }).click();
@@ -505,6 +524,7 @@ try {
     await page.getByText('合計 1000 円').waitFor();
     await desktop.evaluate(({ ipcMain }) => ipcMain.emit('smoke-finish-answer'));
     await page.getByText('別のBotの応答').waitFor();
+    assert.equal(await page.locator('.user').getByText('すぐ終わる作業',{exact:true}).count(),1);
     await page.getByRole('heading', { name: '調査結果' }).waitFor();
     assert.equal(await page.locator('.assistant table:not(.viz table)').count(), 1);
     assert.equal(await viz.getByRole('searchbox').inputValue(), '東京');

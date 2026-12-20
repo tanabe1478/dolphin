@@ -9,6 +9,11 @@ export type Line = { images?: string[]; id: string; at?: number; role: 'user' | 
 const object = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {};
 const symbol = (x: unknown) => typeof x === 'string' && /^[\w.:-]{1,100}$/.test(x) ? x : undefined;
 
+function chatKey(entry?: { kind: string; data?: unknown }) {
+  const id = entry?.kind === 'dolphin.chat' && object(entry.data).displayId;
+  return typeof id === 'string' ? `chat:${id}` : undefined;
+}
+
 // Keep raw tool data out of the polling timeline. Only disclose one explicitly selected call.
 export async function operationDetail(harness: Harness, id: ConversationId, operation: string) {
   const conversation = await harness.conversation(id, ctx);
@@ -92,7 +97,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
       const text = typeof message.content === 'string' ? message.content : message.content.map(c => c.type === 'text' ? c.text : '').join('');
       const images = !toolsOnly && message.role === 'user' && typeof message.content !== 'string'
         ? message.content.flatMap(p => p.type === 'image' && p.mimeType === 'image/png' ? [preview ? preview(p.data) : `data:image/png;base64,${p.data}`] : []) : [];
-      if (!toolsOnly && (text || images.length)) rows.push({ id: `${key}:text`, role: message.role, text, at: message.timestamp,
+      if (!toolsOnly && (text || images.length)) rows.push({ id: chatKey(entry) ?? `${key}:text`, role: message.role, text, at: message.timestamp,
         ...(images.length ? { images } : {}) });
       if (message.role !== 'assistant') continue;
       for (const part of message.content) {
@@ -109,7 +114,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
     }
   }
   const pending = toolsOnly ? [] : (await harness.snapshot(InboxDoc, id, ctx))?.items.flatMap(i =>
-    i.mode === 'write' ? [] : [{ id: i.id, mode: i.mode, text: typeof i.content === 'string' ? i.content :
+    i.mode === 'write' ? [] : [{ id: i.id, displayKey: chatKey(i.entry), mode: i.mode, text: typeof i.content === 'string' ? i.content :
       i.content.map(p => p.type === 'text' ? p.text : '［画像］').join(' ') }]) ?? [];
   return { rows, pending, waiting: live?.tools?.some(t => t.name === 'propose' && t.status === 'sleeping') ?? false, running: !!live?.run, retryAt: live?.generation?.retry?.at,
     partial: live?.generation?.message?.content.map(p => p.type === 'text' ? p.text : '').join('') ?? '' };

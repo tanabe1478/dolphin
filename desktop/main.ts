@@ -264,7 +264,7 @@ async function start() {
         }
         return interact(core => core.chat(target, (images.length ? z.string().trim().max(64000) : text).parse(message), requestId, progress => {
           if (!win.isDestroyed() && win.webContents.getURL() === url) win.webContents.send('progress', key, progress);
-        }, z.enum(['followUp', 'steer']).parse(delivery), room, images), true);
+        }, z.enum(['followUp', 'steer']).parse(delivery), room, images, key), true);
       });
       if (answer) setTimeout(poll, 200);
       return answer;

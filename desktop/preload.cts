@@ -19,7 +19,7 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   changeToolRule(...args: Parameters<Core['changeToolRule']>): Promise<boolean>;
   startTeam(plan: Parameters<Core['startTeam']>[0]): Promise<boolean>;
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
-  chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string, images?: string[]): Promise<string>;
+  chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string, images?: string[], displayId?: string): Promise<string>;
   models(): Promise<string[]>;
   timeline(bot: string, thread?: string): ReturnType<Core['timeline']>;
   runs(only?: 'all'|'unread'): ReturnType<Core['runs']>;
@@ -68,8 +68,8 @@ const bridge: Bridge = {
   rules: id => ipcRenderer.invoke('rules', id),
   setEnabled: (id, rule, enabled) => ipcRenderer.invoke('setEnabled', id, rule, enabled),
   mcpTools: id => ipcRenderer.invoke('mcpTools', id),
-  async chat(id, message, onProgress, delivery = 'followUp', thread, images) {
-    const request = crypto.randomUUID();
+  async chat(id, message, onProgress, delivery = 'followUp', thread, images, displayId) {
+    const request = displayId ?? crypto.randomUUID();
     const listener = (_: unknown, key: string, value: Progress) => { if (key === request) onProgress(value); };
     ipcRenderer.on('progress', listener);
     try { return await ipcRenderer.invoke('chat', id, message, request, delivery, thread, images); }

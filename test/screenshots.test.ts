@@ -19,15 +19,15 @@ test('images are model content, not text; image-only and mixed messages survive 
   try {
     await app.create('demo', `${faux.getModel().provider}/${faux.getModel().id}`, 'test');
     const thread = await app.createThread('demo','画像');
-    await app.chat('demo','','one',undefined,'followUp',thread,[png]);
-    await app.chat('demo','比べて','two',undefined,'followUp',thread,[png,png]);
+    await app.chat('demo','','one',undefined,'followUp',thread,[png],'image-only');
+    await app.chat('demo','比べて','two',undefined,'followUp',thread,[png,png],'mixed');
     const image = { type:'image', mimeType:'image/png', data:png };
     expect(messages).toMatchObject([{role:'user',content:[image]}, {role:'user',content:[{type:'text',text:'比べて'},image,image]}]);
     await app.close();
     app = await openDolphin(base,models,'desktop');
     expect((await app.timeline('demo')).rows).toEqual([]);
     const rows = (await app.timeline('demo',thread,() => 'preview')).rows;
-    expect(rows.filter(r => r.role === 'user')).toMatchObject([{text:'',images:['preview']},{text:'比べて',images:['preview','preview']}]);
+    expect(rows.filter(r => r.role === 'user')).toMatchObject([{id:'chat:image-only',text:'',images:['preview']},{id:'chat:mixed',text:'比べて',images:['preview','preview']}]);
   } finally { await app.close(); await rm(base,{recursive:true,force:true}); }
 });
 

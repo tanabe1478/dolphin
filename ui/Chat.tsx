@@ -1,10 +1,10 @@
-import { maxImages } from '../src/screenshots.ts';
+import { maxImages, pngPrefix } from '../src/screenshots.ts';
 import { screenshot, Screenshots, type Shot } from './Screenshots.tsx';
 import { RunReports, type Runs } from './RunReports.tsx';
 import { MiniLibrary, Revise } from './MiniApp.tsx';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
-import type { Operation } from '../src/activity.ts';
+import type { Line, Operation } from '../src/activity.ts';
 import type { Progress } from '../src/dolphin.ts';
 import type { Items } from './Inbox.tsx';
 import { Jobs, JobCard } from './Jobs.tsx';
@@ -115,6 +115,8 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
     })().catch(e => setError(e instanceof Error && e.name === 'Error' ? e.message : '画像を読み込めませんでした。'))
       .finally(() => setPasting(false));
   }
+  const [outbox, setOutbox] = useState<Line[]>([]);
+  const [showStatus, setShowStatus] = useState(false);
   const [pending, setPending] = useState(0);
   const [progress, setProgress] = useState<Progress>();
   const [feed, setFeed] = useState<Awaited<ReturnType<Bridge['timeline']>>>();
@@ -161,6 +163,12 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
   const jobs = items.filter(i => local(i) && i.conversation && !i.mergedInto).sort(byPriority);
   const job = items.find(i => i.bot === bot.id && i.id === target && activeWork(i)) ?? jobs.find(activeWork);
   const busy = !approval && !feed?.waiting && (pending > 0 || !!feed?.running);
+  useEffect(() => {
+    if (!busy) { setShowStatus(false); return; }
+    // Let the user's bubble paint first. A fast answer needs no placeholder.
+    const timer = setTimeout(() => setShowStatus(true), 160);
+    return () => clearTimeout(timer);
+  }, [busy]);
   const directJob = !!job && target === job.id;
   const top = headline([...jobs, ...outgoing]);
   const owner = bots.find(b => b.id === top?.bot);
@@ -174,6 +182,8 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         const next = await api.timeline(bot.id, thread?.key);
         if (stale) return;
         setFeed(next);
+        const received = new Set([...next.rows.map(r => r.id), ...(next.pending ?? []).map(r => r.displayKey)]);
+        setOutbox(old => old.some(row => received.has(row.id)) ? old.filter(row => !received.has(row.id)) : old);
         setSettling(false);
         if (job && activity && job.status === 'running') {
           const calls = await api.jobTrace(bot.id, job.id);
@@ -188,9 +198,9 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
   }, [bot.id, revision, visible, pending, job?.id, job?.batch, job?.status, approval?.id, refresh, activity]);
   useEffect(() => { setTrace([]); }, [job?.id, job?.batch]);
   useEffect(() => { setActive(thread?.key ?? bot.id, busy); }, [busy, bot.id, thread?.key, setActive]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (visible && follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [visible, feed, progress, pending, trace]);
+  }, [visible, feed, progress, pending, trace, showStatus, outbox]);
   if (!visible) return null;
   function showJobs(id = '') { setFocusWork(id); setActivity(true); }
   async function change(id: string, action: 'resume' | 'pause' | 'cancel') {
@@ -228,12 +238,23 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       if (candidates.length && action === 'resume') { setChoice(candidates.map(i => i.id)); edit(''); return; }
       setNotice('対象の仕事を特定できません。チャットの履歴で状態を確認してください。'); return;
     }
+    if (text === '/restart' && !shots.length) {
+      edit('');
+      try { await api.chat(bot.id, text, () => {}, delivery, thread?.key); }
+      catch (e) { setError(String(e)); }
+      return;
+    }
     if (!busy) setHandoff(null);
+    const displayId = crypto.randomUUID();
+    const local: Line = { id: `chat:${displayId}`, role: 'user', text, at: Date.now(),
+      images: shots.map(shot => pngPrefix + shot.data) };
+    setOutbox(old => [...old, local]);
     const sentVersion = ++draftVersion.current;
     edit(''); setShots([]); setPending(n => n + 1);
     if (busy) setNotice(delivery === 'steer' ? '現在の応答に追加指示を送信中です。' : '次の応答として順番待ちです。');
-    try { await api.chat(bot.id, text, setProgress, delivery, thread?.key, shots.map(s => s.data)); }
+    try { await api.chat(bot.id, text, setProgress, delivery, thread?.key, shots.map(s => s.data), displayId); }
     catch (e) {
+      setOutbox(old => old.filter(row => row.id !== local.id));
       if (shots.length && draftVersion.current === sentVersion && /画像に対応したモデル|認証が必要|ConversationIdle|is idle/.test(String(e))) {
         setShots(shots);
         edit(current => current || text);
@@ -249,9 +270,9 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
   }
   const waiting = progress?.retryAt ?? feed?.retryAt;
   const liveCall = feed?.rows.at(-1)?.calls?.find(c => c.state === 'running');
-  const history = feed?.rows ?? [];
+  const history = [...(feed?.rows ?? []), ...outbox];
   // A completed tool preamble can enter history while the same turn is still generating.
-  const rows = busy || (settling && partial && !saved) ? [...history, null] : history;
+  const rows = (busy && showStatus) || ((busy || settling) && partial && !saved) ? [...history, null] : history;
   const revise = busy || shots.length || pasting || approval || changing || target || draft ? undefined : (text: string) => {
     draftVersion.current++; edit(text);
     requestAnimationFrame(() => { const input = document.querySelector<HTMLTextAreaElement>('#message'); input?.focus(); input?.setSelectionRange(text.length,text.length); });
@@ -265,7 +286,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       {rows.map(m => {
         if (!m) return <Message key={saved ? 'pending' : handoff?.key ?? 'pending'} bot={bot}>
           {partial && !saved && <MarkdownText streaming>{partial}</MarkdownText>}
-          {busy && <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small>}
+          {busy && showStatus && <small role="status">{waiting ? `再試行待ち · ${new Date(waiting).toLocaleTimeString()}` : liveCall ? `実行中 · ${liveCall.name}` : progress?.tools.length ? `実行中 · ${progress.tools.join(', ')}` : '応答中…'}</small>}
         </Message>;
         if (m.job) {
           if (items.some(i => i.id === m.job && i.mergedInto)) return null;
