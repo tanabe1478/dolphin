@@ -543,7 +543,7 @@ b .avatar { margin-inline-end: .5rem }
   scroll-padding-block-start: 6rem;
 }
 .model-trigger { anchor-name: --model-trigger }
-#model-menu label { position: sticky; top: 0; z-index: 1; display: grid; gap: .25rem; padding: .8rem 0 .45rem; background: #24251ff7 }
+#model-menu > label { position: sticky; top: 0; z-index: 1; display: grid; gap: .25rem; padding: .8rem 0 .45rem; background: #24251ff7 }
 #model-menu section b { display: block; margin: 1rem .5rem .25rem; color: var(--purple); font: 700 .78rem/1.3 var(--font-mono) }
 #model-menu button { display: block; width: 100%; min-height: 2.5rem; padding: .45rem .65rem; color: inherit; background: transparent; border-color: transparent; box-shadow: none; text-align: start; font-weight: 500 }
 #model-menu button:hover:not(:disabled), #model-menu button[aria-pressed=true] { color: var(--yellow); background: var(--surface-hover); border-color: var(--border) }
@@ -681,3 +681,10 @@ nav .run-count { display: inline-block; margin-inline-start: .4rem; background: 
   .compose-tools { row-gap: 4px }
   .compose-tools button { padding-block: 4px; min-height: 32px }
 }
+
+.effort-picker { display:grid; gap:.3rem; padding-block:.6rem; min-width:0 }
+.effort-picker label { display:grid; gap:.25rem }
+.effort-picker small { color:var(--muted); line-height:1.45 }
+.model-trigger b { flex:none; color:var(--yellow) }
+.model-trigger:has(b) { display:flex; overflow:hidden }
+.model-trigger:has(b) span { overflow:hidden; text-overflow:ellipsis }

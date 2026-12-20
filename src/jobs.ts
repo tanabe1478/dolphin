@@ -33,7 +33,7 @@ export const Inbox = defineDoc<{ items: Item[]; automatic?: string[]; automaticW
   kind: 'dolphin.inbox', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
   initial: () => ({ items: [] }), checkpointWhen: () => true,
 });
-export type JobBot = { displayName: string; provider: string; modelId: string; dir: string; home: ConversationId };
+export type JobBot = { displayName: string; provider: string; modelId: string; effort?:import('@earendil-works/pi-ai').ThinkingLevel; dir: string; home: ConversationId };
 export const unfinished = (i: Item, bot: string) => i.kind === 'worker' && !!i.conversation && !i.mergedInto &&
   (i.bot === bot || i.requestedBy === bot) && !['completed', 'cancelled'].includes(i.phase ?? '');
 export const normalizeTask = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s。！!]+/gu, '');
@@ -43,7 +43,7 @@ export async function launch(tx: Tx, txRoot: ConversationId, item: Item, bot: Jo
   if (others.some(i => normalizeTask(i.text) === normalizeTask(item.text))) throw new Error('同じ依頼のタスクがあります。新規に作らず「タスク」で確認してください。');
   if (!item.conversation && others.some(i => !separateFrom.includes(i.id))) throw new Error('未完了のタスクがあります。「タスク」で確認し、別のタスクの場合だけ新規作成してください。');
   const worker = await tx.createConversation({ ownership: { kind: 'ownerless' } });
-  await configure(tx, worker.id, { model: { provider: bot.provider, modelId: bot.modelId }, cwd: bot.dir, tools: [] });
+  await configure(tx, worker.id, { model: { provider: bot.provider, modelId: bot.modelId }, thinkingLevel:bot.effort??null, cwd: bot.dir, tools: [] });
   item.state = 'queued';
   item.conversation = worker.id;
   item.phase = 'queued';

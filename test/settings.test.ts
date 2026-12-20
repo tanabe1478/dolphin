@@ -67,3 +67,39 @@ test('changes survive reopen, reject stale settings and preserve other MCP grant
     expect(prompt).toContain('updated soul');
   } finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('effort reaches provider across saved and new conversations, workers and model changes',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'dolphin-effort-'));
+  const models=createModels();
+  const faux=fauxProvider({models:[{id:'think',reasoning:true},{id:'plain',reasoning:false}]});
+  models.setProvider(faux.provider);
+  const provider=faux.getModel().provider,model=`${provider}/think`,plain=`${provider}/plain`;
+  const seen:(string|undefined)[]=[];
+  faux.setResponses(Array.from({length:7},()=> (_input,options)=>{
+    seen.push(options?.reasoning);return fauxAssistantMessage('ok');
+  }));
+  let app=await openDolphin(dir,models,'desktop');
+  try{
+    await app.create('alpha',model,'demo');await app.create('beta',model,'demo');
+    const old=await app.createThread('alpha','old');
+    expect((await app.list())[0].inference.value).toBe('default');
+    await app.chat('alpha','first','first');
+    await expect(app.setEffort('alpha',model,'default','xhigh')).rejects.toThrow('対応');
+    await app.setEffort('alpha',model,'default','high');
+    await expect(app.setEffort('alpha',model,'default','low')).rejects.toThrow('別の操作');
+    await app.close();app=await openDolphin(dir,models,'desktop');
+    const added=await app.createThread('alpha','new');
+    expect((await app.list()).find(b=>b.id==='alpha')?.inference.value).toBe('high');
+    await app.chat('alpha','home','home');
+    await app.chat('alpha','prior','prior',undefined,'followUp',old);
+    await app.chat('alpha','added','added',undefined,'followUp',added);
+    await app.chat('beta','independent','independent');
+    await app.worker('alpha','background');await app.tick();
+    await app.saveSetting('alpha','model',model,plain);
+    await expect(app.setEffort('alpha',model,'default','low')).rejects.toThrow('別の操作');
+    await expect(app.setEffort('alpha',plain,'default','low')).rejects.toThrow('対応');
+    expect((await app.list()).find(b=>b.id==='alpha')?.inference).toMatchObject({value:'default',options:['default']});
+    await app.chat('alpha','last','last');
+    expect(seen).toEqual([undefined,'high','high','high',undefined,'high',undefined]);
+  }finally{await app.close();await rm(dir,{recursive:true,force:true});}
+});

@@ -9,7 +9,9 @@ import { join, resolve } from 'node:path';
 import { loadWorkspace, saveWorkspace } from './workspace.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import type { Models } from '@earendil-works/pi-ai/models';
+import type { ThinkingLevel } from '@earendil-works/pi-ai';
+import type { EffortInfo } from './effort.ts';
+import { getSupportedThinkingLevels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry, configure, createRegistry, defineDoc, defineExtension, Harness, LiveDoc, section,
   type ConversationId, type TaskId, type EntryId, type LiveState, type ConversationView,
@@ -36,7 +38,7 @@ function nameOf(input: string) {
 }
 
 type Thread = { key: string; title: string; home: ConversationId };
-type Bot = { id: string; specialty?: string; displayName?: string; provider: string; modelId: string; home: ConversationId; threads?: Thread[] };
+type Bot = { id: string; effort?: ThinkingLevel; specialty?: string; displayName?: string; provider: string; modelId: string; home: ConversationId; threads?: Thread[] };
 function chatHome(bot: Bot, key?: string) {
   if (key === undefined) return bot.home;
   const thread = bot.threads?.find(t => t.key === key);
@@ -119,6 +121,11 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
       try { await harness.close(ctx); } finally { await mcp.close(); lease.close(); }
     };
     const root = await harness.root(ctx).catch(async error => { await harness.close(ctx); throw error; });
+    function effortInfo(bot:Bot):EffortInfo {
+      const model=models.getModel(bot.provider,bot.modelId);
+      const supported=model?getSupportedThinkingLevels(model).filter(level=>level!=='off'):[];
+      return {model:`${bot.provider}/${bot.modelId}`,value:bot.effort??'default',options:['default',...supported]};
+    }
     const list = () => root.commit(async tx => (await tx.doc(Catalog, root.id)).bots.map(b => ({ ...b, threads: b.threads?.map(t => ({ ...t })), displayName: b.displayName ?? b.id })), ctx);
     const get = async (id: string) => {
       const bot = (await list()).find(b => b.id === id);
@@ -221,7 +228,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           if (!bot) throw new Error('Botが見つかりません。');
           if (title === 'ホーム' || bot.threads?.some(t => t.title === title)) throw new Error('この会話名は使用中です。');
           const newChat = await tx.createConversation({ ownership: { kind: 'ownerless' } });
-          await configure(tx, newChat.id, { model: { provider: bot.provider, modelId: bot.modelId }, cwd: folder(base, id), tools: [] });
+          await configure(tx, newChat.id, { model: { provider: bot.provider, modelId: bot.modelId }, thinkingLevel:bot.effort, cwd: folder(base, id), tools: [] });
           bot.threads ??= [];
           bot.threads.push({ key, title, home: newChat.id });
           return newChat.id;
@@ -249,7 +256,22 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await work.control(...args);
       },
       inbox: work.entries, decide: work.decide, worker: work.worker, automaticMemory: work.automatic, approvalMode: work.approvalMode,
-      close, list, rules: automation.list, setEnabled: automation.setEnabled,
+      async setEffort(id:string,model:string,previous:string,value:string){
+        await root.commit(async tx=>{
+          const record=(await tx.doc(Catalog,root.id)).bots.find(b=>b.id===id);
+          if(!record)throw Error('Bot が見つかりません。');
+          const info=effortInfo(record);
+          checkVersion(info.model,model);checkVersion(info.value,previous);
+          const next=info.options.find(level=>level===value);
+          if(!next)throw Error('このモデルは指定したエフォートに対応していません。');
+          if(next===info.value)return;
+          const homes=[record.home,...record.threads?.map(t=>t.home)??[]];
+          for(const home of homes)if((await tx.doc(LiveDoc,home)).run)throw Error('応答・承認が終わってからエフォートを変更してください。');
+          for(const home of homes)await configure(tx,home,{thinkingLevel:next==='default'?null:next});
+          if(next==='default')delete record.effort;else record.effort=next;
+        },ctx);
+      },
+      close, list:async()=> (await list()).map(b=>({...b,inference:effortInfo(b)})), rules: automation.list, setEnabled: automation.setEnabled,
       async memoryHistory(id: string) { return memoryHistory(folder(base, (await get(id)).id)); },
       async settings(id: string) {
         const bot = await get(id);
@@ -284,7 +306,9 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
             checkVersion(`${record.provider}/${record.modelId}`, previous);
             const homes = [record.home, ...record.threads?.map(t => t.home) ?? []];
             for (const home of homes) if ((await tx.doc(LiveDoc, home)).run) throw new Error('応答・承認が終わってからモデルを変更してください。');
-            for (const home of homes) await configure(tx, home, { model: { provider, modelId } });
+            const options=effortInfo({...record,provider,modelId}).options;
+            if(record.effort&&!options.includes(record.effort))delete record.effort;
+            for (const home of homes) await configure(tx, home, { model: { provider, modelId },thinkingLevel:record.effort??null });
             record.provider = provider;
             record.modelId = modelId;
           }, ctx);

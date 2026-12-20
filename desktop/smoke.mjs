@@ -73,6 +73,16 @@ try {
     const findModel = page.getByRole('searchbox', { name: 'モデルを検索' });
     // The popover's toggle effect resets the search before loading the options.
     await page.getByRole('button', { name: choices[1], exact: true }).waitFor();
+    const effort=page.locator('#model-menu select[aria-label=エフォート]');
+    await effort.waitFor();
+    const info=await page.evaluate(async()=> (await window.dolphin.list())[0].inference);
+    assert.deepEqual(await effort.locator('option').evaluateAll(options=>options.map(o=>o.value)),info.options);
+    if(info.options.length>1){
+      await effort.selectOption(info.options[1]);
+      await page.waitForFunction(async value=>(await window.dolphin.list())[0].inference.value===value,info.options[1]);
+      await effort.selectOption('default');
+      await page.waitForFunction(async ()=>(await window.dolphin.list())[0].inference.value==='default');
+    }
     await findModel.fill('missing-model-xyz');
     await page.getByText('一致するモデルはありません。').waitFor();
     await findModel.fill(choices[1]);

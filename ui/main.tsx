@@ -177,7 +177,7 @@ function App() {
       </div>}</header>
       <div role="alert">{closing ? '処理が終わり次第、Dolphin を終了します…' : error || warning}</div>
       {bot && panel === '自動実行' && <Rules key={bot.id} bot={bot.id} revision={revision}/>}
-      {bot && panel === '設定' && <BotSettings key={bot.id} bot={bot.id} avatar={bot.avatar} models={models} refresh={refresh}/>}
+      {bot && panel === '設定' && <BotSettings key={bot.id} inference={bot.inference} bot={bot.id} avatar={bot.avatar} models={models} refresh={refresh}/>}
       {bot && panel === 'MCP' && <Connections key={bot.id} bot={bot.id} nameFor={nameFor}/>}
       {view === ':inbox' && <Inbox bots={bots} refresh={refresh} open={item => {
         const origin = item.requestedBy ? undefined : item.origin;

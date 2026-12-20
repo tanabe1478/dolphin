@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'checkLinear' | 'acknowledgeRun' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+export type Bridge = Pick<Core, 'setEffort' | 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'checkLinear' | 'acknowledgeRun' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
   minis(action: 'list'|'save'|'remove', input?: string | import('../src/mini.ts').Mini): Promise<import('../src/mini.ts').Entry[]>;
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
@@ -53,6 +53,7 @@ const bridge: Bridge = {
   create: (name, model, purpose, token) => ipcRenderer.invoke('create', name, model, purpose, token),
   settings: id => ipcRenderer.invoke('settings', id),
   memoryHistory: id => ipcRenderer.invoke('memoryHistory', id),
+  setEffort: (id,model,previous,value)=>ipcRenderer.invoke('setEffort',id,model,previous,value),
   saveSetting: (id, field, previous, value) => ipcRenderer.invoke('saveSetting', id, field, previous, value),
   connections: id => ipcRenderer.invoke('connections', id),
   connect: (id, action) => ipcRenderer.invoke('connect', id, action),

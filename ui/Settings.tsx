@@ -1,3 +1,4 @@
+import {effortNames,type EffortInfo} from '../src/effort.ts';
 import React, { useEffect, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
 
@@ -18,7 +19,31 @@ export function ModelOptions({ models, unavailable = false }: { models: string[]
   </>;
 }
 
-export function ModelPicker({ bot, current, locked, refresh }: {
+function EffortPicker({bot,info,locked,refresh}:{bot:string;info?:EffortInfo;locked:boolean;refresh:()=>void}){
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  if(!info)return null;
+  const supported=info.options.length>1;
+  async function choose(value:string){
+    if(!info||locked||saving||info.value===value)return;
+    setSaving(true);setError('');
+    try{await api.setEffort(bot,info.model,info.value,value);refresh();}
+    catch(e){setError(String(e));}
+    finally{setSaving(false);}
+  }
+  return <div className="effort-picker">
+    <label>エフォート（推論の強さ）
+      <select aria-label="エフォート" disabled={locked||saving||!supported} value={info.value} onChange={e=>void choose(e.target.value)}>
+        {info.options.map(level=><option key={level} value={level}>{effortNames[level]}</option>)}
+      </select>
+    </label>
+    <small>{supported?'選択するとこの Bot の全会話に保存されます。高いほど応答時間や費用が増える場合があります。':'このモデルでは推論の強さを指定できません。'}</small>
+    {error&&<p role="alert">{error}</p>}
+  </div>;
+}
+
+export function ModelPicker({ bot, current, locked, refresh, inference }: {
+  inference?:EffortInfo;
   bot: string; current: string; locked: boolean; refresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -49,10 +74,11 @@ export function ModelPicker({ bot, current, locked, refresh }: {
   const matches = models?.filter(m => terms.every(term => m.toLowerCase().includes(term))) ?? [];
   return <>
     <button type="button" className="model-trigger" popoverTarget="model-menu" aria-label={`モデルを変更：${current}`}>
-      {saving ? 'モデルを変更中…' : current} ▾
+      {saving ? 'モデルを変更中…' : <><span>{current}</span>{inference && inference.value!=='default' && <b> · {inference.value}</b>}</>} ▾
     </button>
     <div id="model-menu" popover="auto" ref={popup} onToggle={e => setOpen(e.newState === 'open')}>
       <label>モデルを検索<input type="search" ref={search} value={query} onChange={e => setQuery(e.target.value)} placeholder="プロバイダー名・モデル名"/></label>
+      <EffortPicker bot={bot} info={inference} locked={locked||saving} refresh={refresh}/>
       <small role="status">{locked ? '応答・承認が終わってから変更できます。' : '選んだモデルは、この Bot の次の返信から使います。'}</small>
       {error && <p role="alert">{error}</p>}
       {!matches.length && !error && <p>{!models ? '読み込み中…' : !models.length ? 'Pi の認証設定を確認してください。' : '一致するモデルはありません。'}</p>}
@@ -95,7 +121,7 @@ function MemoryHistory({ bot, dirty, restore }: { bot: string; dirty: boolean; r
   </details>;
 }
 
-export function BotSettings({ bot, avatar, models, refresh }: { bot: string; avatar?: string; models: string[]; refresh: () => void }) {
+export function BotSettings({ bot, avatar, models, refresh, inference }: { inference?:EffortInfo; bot: string; avatar?: string; models: string[]; refresh: () => void }) {
   const [saved, setSaved] = useState<Settings>();
   const [draft, setDraft] = useState<Settings>();
   const [pending, setPending] = useState(false);
@@ -159,6 +185,7 @@ export function BotSettings({ bot, avatar, models, refresh }: { bot: string; ava
       <select id="model" value={models.includes(draft.model) ? draft.model : ''} disabled={pending || !models.length} onChange={e => update('model', e.target.value)}>
         <ModelOptions models={models} unavailable={!models.includes(draft.model)}/>
       </select>
+      {draft.model===inference?.model?<EffortPicker bot={bot} info={inference} locked={pending} refresh={refresh}/>:<small>モデルを保存すると対応するエフォートを選べます。</small>}
       <label htmlFor="soul">役割・人格</label>
       <textarea id="soul" rows={3} required={profile.includes('soul')} disabled={pending} value={draft.soul} onChange={e => update('soul', e.target.value)}/>
       <button type="submit" disabled={pending || !profile.length || (profile.includes('model') && !models.includes(draft.model))}>設定を保存</button>

@@ -328,7 +328,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       <textarea id="message" name="message" rows={1} required={!shots.length} onPaste={paste} aria-label="メッセージ" aria-keyshortcuts="Control+Enter" placeholder={directJob ? 'このタスクに追加指示…' : 'メッセージを入力…    Ctrl + V で画像を貼り付け'} value={draft} readOnly={changing} onChange={e => { draftVersion.current++; edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}/>
-      <div className="compose-tools"><ModelPicker bot={bot.id} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
+      <div className="compose-tools"><ModelPicker bot={bot.id} inference={bot.inference} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
         {!busy && !directJob && <Revise.Provider value={revise}><MiniLibrary/></Revise.Provider>}
         {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
         {job && top === job && !target && !busy && !job.stop && <button className="guide-target" disabled={pasting || !!shots.length} type="button" onClick={() => {

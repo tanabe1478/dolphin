@@ -1,3 +1,4 @@
+import type { EffortInfo } from '../src/effort.ts';
 import {activityRequest,type ActivityCard,type ActivityRequest} from './mobileActivity.ts';
 import {verifyPhone,type Device} from './mobileDevice.ts';
 import { readFile } from 'node:fs/promises';
@@ -13,13 +14,15 @@ import type { Line } from '../src/activity.ts';
 
 export type Target = { bot:string; thread?:string };
 export type SharedActions = {
+  effort?(target:Target,info:EffortInfo,value:string,active:()=>boolean):Promise<void>;
   activity?(input:ActivityRequest,active:()=>boolean):Promise<ActivityCard[]>;
-  rooms():Promise<(Target & {label:string})[]>;
+  rooms():Promise<(Target & {label:string;inference?:EffortInfo})[]>;
   read(target:Target):Promise<{rows:Line[];partial:string;running:boolean;waiting:boolean}>;
   send(target:Target,key:string,text:string,active:()=>boolean,image?:string):Promise<void|'restart'>;
 };
 const key = () => randomBytes(32).toString('base64url');
 const message = z.strictObject({ type:z.literal('send'),key:z.uuid(),room:z.string().length(64),text:z.string().trim().max(8000),image:z.boolean().optional() });
+const effort=z.strictObject({type:z.literal('effort'),room:z.string().length(64),model:z.string().max(1000),previous:z.string().max(12),value:z.string().max(12)});
 const select=z.strictObject({type:z.literal('select'),room:z.string().length(64)});
 const roomId=(t:Target)=>createHash('sha256').update(JSON.stringify([t.bot,t.thread])).digest('hex');
 export async function shareChat(origin:string,target:Target,label:string,actions:SharedActions,port=47633,device?:Device,register?:(d:Device)=>void) {
@@ -63,7 +66,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   const sockets=new WebSocketServer({noServer:true,maxPayload:49152,perMessageDeflate:false});
   const ticket=key(), expires=Date.now()+5*60000;
   let resume='',revision=0;
-  let catalog=new Map<string,Target & {label:string}>();
+  let catalog=new Map<string,Target & {label:string;inference?:EffortInfo}>();
   let paired=!!device, stopped=false, sending=false, loading=false, refreshAgain=false;
   let phone:WebSocket|undefined;
   let previous='', last=0;
@@ -105,7 +108,7 @@ export async function shareChat(origin:string,target:Target,label:string,actions
         rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile,images});
       }
       previews=available;
-      const snapshot={type:'view',room,rooms:rooms.map(r=>({id:roomId(r),label:r.label})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
+      const snapshot={type:'view',room,inference:selected.inference,rooms:rooms.map(r=>({id:roomId(r),label:r.label})),label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
       const data=JSON.stringify(snapshot);
       if(previous!==data){previous=data;publish(snapshot);}
     } catch {publish({type:'error',text:'履歴の更新に失敗しました。再接続してください。'});}
@@ -119,6 +122,8 @@ export async function shareChat(origin:string,target:Target,label:string,actions
       let timeout=setTimeout(()=>ws.terminate(),7000);
       let lastPing=0, image='';
       const active=()=>!stopped&&phone===ws&&ws.readyState===WebSocket.OPEN;
+      function previousView(){previous='';void refresh();}
+      let changing=false;
       let updating=false,shown:ActivityCard[]=[],until=0;
       async function activity(input:ActivityRequest){
         if(!active()||!actions.activity)return;
@@ -162,6 +167,18 @@ export async function shareChat(origin:string,target:Target,label:string,actions
           if(part.length<4 || image.length+part.length>1398104 || !/^[a-zA-Z0-9+/=]+$/.test(part)){ws.close(4003);return;}
           image+=part;
         } else {
+          const setting=effort.safeParse(data);
+          if(setting.success){
+            const {room,model,previous,value}=setting.data;
+            const info=catalog.get(room)?.inference;
+            if(changing||image||sending||!actions.effort||room!==roomId(target)||!info||info.model!==model||info.value!==previous||!info.options.some(v=>v===value)){
+              publish({type:'effortResult',ok:false});previousView();return;
+            }
+            changing=true;
+            void actions.effort(target,info,value,active).then(()=>{if(active())publish({type:'effortResult',ok:true});},()=>{
+              if(active())publish({type:'effortResult',ok:false});
+            }).finally(()=>{changing=false;if(active())previousView();});return;
+          }
           const work=activityRequest.safeParse(data);
           if(work.success && !image && actions.activity){void activity(work.data);return;}
           const choice=select.safeParse(data);

@@ -11,6 +11,7 @@ const rows=[{id:'1',role:'user',text:'PCで開始'}];
 let calls=0, received;
 rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ図表","views":[{"type":"table","title":"検証","columns":["項目"],"rows":[["みかん"],["りんご"]]}]}\n```'});
 let device;
+const inference={model:'demo/think',value:'default',options:['default','low','high']};
 const decisions=[];
 const sample=[{section:'inbox',token:'a'.repeat(64),title:'テスト · 長期記憶',at:1,text:'短い回答',detail:'記憶に保存',status:'承認待ち',attention:true,actions:['approve','reject']},
   {section:'jobs',token:'b'.repeat(64),title:'テスト · タスク',at:2,text:'調査を再開',detail:'対象は？',status:'保留',attention:true,actions:['resume'],question:true}];
@@ -19,7 +20,8 @@ const start=()=>shareChat(origin,{bot:'demo'},'PC / 会話',{
     if(input.type==='act'){decisions.push(input);return [];}
     return sample.filter(card=>!decisions.some(d=>d.token===card.token));
   },
-  rooms:async()=>[{bot:'demo',label:'ホーム'},{bot:'another',label:'別のBot'}],read:async t=>({rows:t.bot==='demo'?rows:[{id:'4',role:'user',text:'別の会話'}],partial:'',running:false,waiting:false}),
+  effort:async(target,info,value)=>{assert.equal(target.bot,'demo');inference.value=value;},
+  rooms:async()=>[{bot:'demo',inference,label:'ホーム'},{bot:'another',label:'別のBot'}],read:async t=>({rows:t.bot==='demo'?rows:[{id:'4',role:'user',text:'別の会話'}],partial:'',running:false,waiting:false}),
   send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['data:image/png;base64,'+image]:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
 },0,device,d=>{device=d;});
 let service=await start();
@@ -67,10 +69,14 @@ try {
   await page.getByText('スマホ図表').waitFor();
   await page.getByLabel('表を検索').fill('みかん');
   assert.equal(await page.getByText('りんご').count(),0);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByLabel('エフォート').selectOption('high');
+  await page.waitForFunction(()=>document.querySelector('#effort').value==='high');
   await page.getByLabel('メッセージ').fill('ホームの下書き');
   await page.locator('#rooms').selectOption({index:1});
   await page.getByText('別の会話').waitFor();
   assert.equal(await page.getByText('PCで開始').count(),0);
+  assert.ok(await page.locator('#effort').isHidden());
   assert.equal(await page.getByLabel('メッセージ').inputValue(),'');
   await page.locator('#rooms').selectOption({index:0});
   await page.getByText('PCで開始').waitFor();

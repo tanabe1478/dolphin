@@ -3,14 +3,14 @@ export const html=`<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="theme-color" content="#16232f"><link rel="manifest" href="/manifest.webmanifest">
 <title>Dolphin Mobile</title><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/chat.css">
 <header><div><small>DOLPHIN · MOBILE</small><h1 id="label">チャット</h1></div><button id="retry">接続中…</button></header>
-<div id="activity"></div><select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select>
+<div id="activity"></div><div id="selectors"><select id="rooms" aria-label="Bot と会話" disabled><option>会話を読み込み中…</option></select><select hidden id="effort" aria-label="エフォート" disabled></select></div>
 <main id="log" aria-label="会話履歴"></main><footer><div id="info" role="status"></div>
 <div id="preview" hidden><img alt="送信前の画像"><button id="remove" type="button">削除</button><small>送信するとモデルに共有し、履歴に保存します。</small></div>
 <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <form><button type="button" id="attach" aria-label="画像を添付">＋</button><textarea maxlength="8000" rows="1" aria-label="メッセージ" placeholder="メッセージを入力"></textarea><button id="send" disabled>送信</button></form>
 <small>PC と同じ会話・ツール権限 · 記憶・タスクの承認は Inbox へ</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
 export const css=`*{box-sizing:border-box}body{margin:auto;background:#111b23;color:#eff5f7;font:16px/1.55 system-ui;display:flex;flex-direction:column;height:100dvh;max-width:720px}
-#rooms{margin:6px 14px;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+#selectors{display:flex;gap:5px;margin:6px 14px}.phone-panel #selectors{display:none}#rooms{flex:1}#effort{max-width:46%}#rooms,#effort{margin:0;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
 small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12em}main{overflow:auto;flex:1;padding:16px;overflow-wrap:anywhere}
 article{white-space:pre-wrap;margin:6px 0 18px;max-width:96%}.user{background:#22494c;border-radius:18px 18px 3px 18px;margin-left:auto;width:fit-content;padding:10px 14px}.user small{color:#a9e4d8}article small{display:block;margin-bottom:3px}
 textarea,button{font:inherit;color:inherit;border:1px solid #436077;background:#14212c;padding:10px;border-radius:14px}button{flex:none;min-height:44px}textarea{width:100%;resize:none;field-sizing:content;max-height:24dvh}#send{background:#67e8cc;color:#102530;font-weight:bold;padding-inline:16px}#retry{font-size:13px;color:#67e8cc}button:disabled{opacity:.45}footer{padding-bottom:max(14px,env(safe-area-inset-bottom))}#info{font-size:13px;color:#ffd68a;margin-bottom:4px}
@@ -26,7 +26,22 @@ const activity=DolphinMobile.activity(el('activity'),value=>{
   if(!socket||socket.readyState!==1||!ticket)return false;
   socket.send(JSON.stringify(value));return true;
 });
-const rooms=el('rooms'),drafts=new Map();
+const rooms=el('rooms'),drafts=new Map(),effort=el('effort');
+let inference,changing=false;
+effort.onchange=()=>{
+  const value=effort.value;effort.value=inference.value;
+  if(!ready||busy||changing||socket?.readyState!==1||value===inference.value)return;
+  if(!confirm(inference.model+' のエフォートを「'+DolphinMobile.effortNames[value]+'」に変更しますか？この Bot の全会話に適用されます。'))return;
+  changing=true;buttons();
+  socket.send(JSON.stringify({type:'effort',model:inference.model,previous:inference.value,value,room}));
+};
+function showEffort(info){
+  if(JSON.stringify(inference)===JSON.stringify(info))return;
+  inference=info;effort.hidden=!info||info.options.length<2;
+  if(!info)return;
+  effort.replaceChildren(...info.options.map(v=>new Option('推論: '+DolphinMobile.effortNames[v],v)));
+  effort.value=info.value;
+}
 try{desired=localStorage.getItem('dolphin.lastRoom')||'';}catch{}
 function choose(id){
   if(room)drafts.set(room,{text:draft.value,image});
@@ -35,8 +50,9 @@ function choose(id){
 }
 rooms.onchange=()=>{if(ready)choose(rooms.value);};
 function buttons(){
-  rooms.disabled=!ready||!!pending||converting;draft.disabled=!ready;
-  el('send').disabled=!ready||busy||!!pending||converting||!(draft.value.trim()||image);
+  effort.disabled=!ready||changing||busy||!!pending;
+  rooms.disabled=!ready||changing||!!pending||converting;draft.disabled=!ready;
+  el('send').disabled=!ready||changing||busy||!!pending||converting||!(draft.value.trim()||image);
   el('attach').disabled=!ready||!!pending||converting;
 }
 function preview(value){
@@ -107,7 +123,7 @@ function render(view){
   buttons();
 }
 function reset(){
-  activity.offline();ticket='';clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
+  changing=false;activity.offline();ticket='';clearTimeout(timer);const old=socket;socket=undefined;ready=false;buttons();if(old)old.close();
 }
 function lost(ws){
   if(ws!==socket)return;reset();
@@ -149,6 +165,10 @@ function connect(){
     if(data.type==='error'){
       restore();error=data.text;el('info').textContent=error;buttons();return;
     }
+    if(data.type==='effortResult'){
+      changing=false;error=data.ok?'':'変更できませんでした。ほかの会話の応答・承認が終わってから再確認してください。';
+      el('info').textContent=error;buttons();return;
+    }
     if(data.type==='view'){
       activity.waiting(data.waiting);
       if(desired && desired!==data.room && data.rooms.some(r=>r.id===desired)){choose(desired);return;}
@@ -159,7 +179,7 @@ function connect(){
       }
       const options=JSON.stringify(data.rooms);
       if(rooms.catalog!==options){rooms.catalog=options;rooms.replaceChildren(...data.rooms.map(r=>new Option(r.label,r.id)));}
-      rooms.value=room;
+      rooms.value=room;showEffort(data.inference);
       if(pending && !data.busy && !data.rows.some(r=>r.id==='chat:'+pending.key)){
         restore();error='送信未確認です。履歴を確認してください。';
       }

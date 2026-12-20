@@ -61,3 +61,5 @@ export async function prove(nonce:string,ticket:string){
   return {type:'prove',ticket,signature,publicKey:encode(await crypto.subtle.exportKey('spki',keys.publicKey))};
 }
 export {activity} from './MobileActivity.tsx';
+
+export {effortNames} from '../src/effort.ts';

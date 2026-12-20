@@ -10,7 +10,7 @@ const Rooms = defineDoc<{ rooms: Room[] }>({
   kind: 'dolphin.rooms', version: 1, scope: 'conversation', history: 'latest', fork: 'initial',
   initial: () => ({ rooms: [] }), checkpointWhen: () => true,
 });
-type Person = { id: string; displayName: string; provider: string; modelId: string };
+type Person = { id: string; displayName: string; provider: string; modelId: string; effort?:import('@earendil-works/pi-ai').ThinkingLevel };
 const pending = (reply: Reply) => reply.result === undefined && !reply.failed;
 
 // One tool-free conversation per participant and room. Only the user can address a bot.
@@ -35,7 +35,7 @@ export function groupChats(root: Conversation, harness: Harness, get: (id: strin
           const latest = (await tx.doc(Rooms, root.id)).rooms.find(r => r.id === room.id)?.turns.at(-1);
           const target = latest?.replies.find(r => r.bot === bot.id);
           if (latest?.id !== turn.id || !target || target.submission || !pending(target)) return;
-          await configure(tx, home.id, { model: { provider: bot.provider, modelId: bot.modelId }, tools: [] });
+          await configure(tx, home.id, { model: { provider: bot.provider, modelId: bot.modelId }, thinkingLevel:bot.effort??null, tools: [] });
           target.submission = await home.admit(tx, { type: 'input', content, requestId: `group:${turn.id}:${bot.id}` });
         }, ctx);
       }

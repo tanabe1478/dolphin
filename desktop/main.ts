@@ -110,15 +110,23 @@ async function start() {
   function notifyDesktop(){
     if(!quitting && !win.isDestroyed() && win.webContents.getURL()===url) win.webContents.send('tick','');
   }
+  async function changeEffort(bot:string,model:string,previous:string,value:string,active=()=>true){
+    await interact(core=>{
+      if(!active()||quitting)throw Error('接続が終了しました。');
+      return core.setEffort(bot,model,previous,value);
+    });
+    notifyDesktop();shared.refresh();
+  }
   const shared=chatControl(base,{
+    effort:(target,info,value,active)=>changeEffort(target.bot,info.model,info.value,value,active),
     async activity(input,active){
       const result=await interact(core=>mobileActivity(core,input,()=>active()&&!quitting));
       if(input.type==='act'&&!quitting){notifyDesktop();setTimeout(poll,100);}
       return result;
     },
     rooms:()=>interact(async core=>(await core.list()).flatMap(bot=>[
-      {bot:bot.id,label:`${bot.displayName} / ホーム`},
-      ...(bot.threads??[]).map(t=>({bot:bot.id,thread:t.key,label:`${bot.displayName} / ${t.title}`})),
+      {bot:bot.id,inference:bot.inference,label:`${bot.displayName} / ホーム`},
+      ...(bot.threads??[]).map(t=>({bot:bot.id,inference:bot.inference,thread:t.key,label:`${bot.displayName} / ${t.title}`})),
     ])),
     read:target=>interact(core=>core.timeline(target.bot,target.thread,thumbnail)),
     async send(target,key,message,active,image){
@@ -153,6 +161,7 @@ async function start() {
   }
   app.once('before-quit', () => {shared.close();mobile.close();});
   const handlers = {
+    setEffort:(bot:unknown,model:unknown,previous:unknown,value:unknown)=>changeEffort(id.parse(bot),text.parse(model),text.max(12).parse(previous),text.max(12).parse(value)),
     sharedChat: (input:unknown) => shared.handle(input),
     mobile: (input: unknown) => mobile.handle(input),
     decideRestart: (key: unknown, approve: unknown) => !quitting && restart.decide(z.uuid().parse(key), z.boolean().parse(approve)),
@@ -241,7 +250,8 @@ async function start() {
     settings: (bot: unknown) => useCore(core => core.settings(id.parse(bot))),
     saveSetting: (bot: unknown, field: unknown, previous: unknown, value: unknown) => {
       const save = (core: Core) => core.saveSetting(id.parse(bot), z.enum(['displayName', 'specialty', 'model', 'soul', 'memory']).parse(field), z.string().parse(previous), z.string().parse(value));
-      return field === 'model' ? interact(save) : useCore(save);
+      if(field==='model')return interact(save).then(result=>{shared.refresh();return result;});
+      return useCore(save);
     },
     connections: (bot: unknown) => services.status(id.parse(bot)),
     connect: async (bot: unknown, input: unknown) => {
