@@ -12,7 +12,7 @@ let calls=0, received;
 rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ図表","views":[{"type":"table","title":"検証","columns":["項目"],"rows":[["みかん"],["りんご"]]}]}\n```'});
 const service=await shareChat(origin,{bot:'demo'},'PC / 会話',{
   label:async()=>'demo',read:async()=>({rows,partial:'',running:false,waiting:false}),
-  send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['preview']:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
+  send:async(t,id,text,active,image)=>{calls++;received=image;rows.push({id:'chat:'+id,role:'user',text,mobile:true,images:image?['data:image/png;base64,'+image]:[]},{id:'reply'+id,role:'assistant',text:'回答です'});},
 },0);
 const port=service.server.address().port;
 let browser;
@@ -25,7 +25,7 @@ try {
     const url=new URL(route.request().url());
     if(url.origin!==origin) return route.abort();
     const headers={host};
-    for(const [name,value] of Object.entries(route.request().headers())) if(['origin','x-dolphin-session','x-remember'].includes(name))headers[name]=value;
+    for(const [name,value] of Object.entries(route.request().headers())) if(['origin','x-dolphin-session','x-remember','x-preview'].includes(name))headers[name]=value;
     const response=await new Promise((resolve,reject)=>{
       const req=request({host:'127.0.0.1',port,path:url.pathname,method:route.request().method(),headers},res=>{
         const parts=[];res.on('data',chunk=>parts.push(chunk));res.on('end',()=>resolve({status:res.statusCode,
@@ -82,6 +82,9 @@ try {
   await page.locator('#send').click();
   await page.getByText('回答です').nth(1).waitFor();
   assert.ok(received?.startsWith('iVBOR') && received.length<=1398104);
+  await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0);
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0);
   assert.equal(calls,2);assert.deepEqual(errors,[]);
   await page.locator('summary').click();await page.locator('#remember').uncheck();
   await page.waitForFunction(()=>!document.getElementById('remember').disabled);

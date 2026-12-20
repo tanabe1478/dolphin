@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -29,6 +29,9 @@ export async function shareChat(origin:string,target:Target,label:string,actions
   ]);
   const manifest={name:'Dolphin Mobile',short_name:'Dolphin',start_url:'/',display:'standalone',theme_color:'#16232f',background_color:'#111b23',
     icons:[192,512].map(n=>({src:`/icon-${n}.png`,sizes:`${n}x${n}`,type:'image/png'}))};
+  // Only previews belonging to the current history window can be requested.
+  let previews=new Map<string,string>();
+  const prefix='data:image/png;base64,';
   let remembered:string|undefined;
   const cookieName='__Host-dolphin-chat';
   const known=(req:IncomingMessage)=>!!remembered && !!req.headers.cookie?.split(/; */).includes(cookieName+'='+remembered);
@@ -37,9 +40,15 @@ export async function shareChat(origin:string,target:Target,label:string,actions
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',`default-src 'none'; connect-src 'self' wss://${host}; manifest-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
-    if(req.method==='POST' && req.url==='/remember' && req.headers.host===host && req.headers.origin===origin && !('tailscale-funnel-request' in req.headers)
+    res.setHeader('Content-Security-Policy',`default-src 'none'; connect-src 'self' wss://${host}; manifest-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+    if(req.method==='POST' && (req.url==='/remember'||req.url==='/preview') && req.headers.host===host && req.headers.origin===origin && !('tailscale-funnel-request' in req.headers)
         && paired && !stopped && req.headers['x-dolphin-session']===resume){
+      if(req.url==='/preview'){
+        const id=req.headers['x-preview'];
+        const data=typeof id==='string' && previews.get(id);
+        if(!data){res.writeHead(404).end();return;}
+        res.writeHead(200,{'Content-Type':'image/png'}).end(Buffer.from(data.slice(prefix.length),'base64'));return;
+      }
       remembered=req.headers['x-remember']==='yes'?key():undefined;
       res.setHeader('Set-Cookie',`${cookieName}=${remembered??''}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${remembered?28800:0}`);
       res.writeHead(204).end();return;
@@ -75,13 +84,21 @@ export async function shareChat(origin:string,target:Target,label:string,actions
       const view=await actions.read(target);
       let remaining=100000;
       const rows=[];
+      const available=new Map<string,string>();
       for(const row of view.rows.slice().reverse()) {
         if(row.role!=='user' && row.role!=='assistant') continue;
-        const text=((row.images?.length?'［画像］\n':'')+row.text).trimEnd().slice(0,32000);
+        const text=row.text.trimEnd().slice(0,32000);
         if(rows.length>=60 || text.length>remaining) break;
         remaining-=text.length;
-        rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile});
+        const images=[];
+        if(row.role==='user')for(const src of row.images??[]){
+          if(!src.startsWith(prefix))continue;
+          const id=createHash('sha256').update(src).digest('hex');
+          available.set(id,src);images.push(id);
+        }
+        rows.push({id:row.id,role:row.role,text,mobile:!!row.mobile,images});
       }
+      previews=available;
       const snapshot={type:'view',label,rows:rows.reverse(),partial:view.partial.slice(0,32000),busy:sending||view.running,waiting:view.waiting};
       const data=JSON.stringify(snapshot);
       if(previous!==data){previous=data;publish(snapshot);}

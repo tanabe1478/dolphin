@@ -16,7 +16,7 @@ small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12
 article{white-space:pre-wrap;margin:6px 0 18px;max-width:96%}.user{background:#22494c;border-radius:18px 18px 3px 18px;margin-left:auto;width:fit-content;padding:10px 14px}.user small{color:#a9e4d8}article small{display:block;margin-bottom:3px}
 textarea,button{font:inherit;color:inherit;border:1px solid #436077;background:#14212c;padding:10px;border-radius:14px}button{flex:none;min-height:44px}textarea{width:100%;resize:none;field-sizing:content;max-height:24dvh}#send{background:#67e8cc;color:#102530;font-weight:bold;padding-inline:16px}#retry{font-size:13px;color:#67e8cc}button:disabled{opacity:.45}footer{padding-bottom:max(14px,env(safe-area-inset-bottom))}#info{font-size:13px;color:#ffd68a;margin-bottom:4px}
 :root{--border:#365062;--border-strong:#436077;--canvas:#111b23;--canvas-deep:#10161e;--cyan:#67e8cc;--green:#88da87;--muted:#9db5c7;--purple:#cab2ff;--surface:#16232f;--surface-raised:#203447;--surface-soft:#182735;--text:#eff5f7;--text-soft:#b7cdda;--yellow:#ffd68a;--radius-lg:16px;--radius-sm:8px}
-#preview img{max-height:85px;max-width:60%;vertical-align:middle;border-radius:8px;margin-right:12px}#preview small{display:block}details{padding:6px 16px;font-size:13px;background:#1b3040}details p{margin:5px 0}details label{display:block;margin:8px 0}summary{color:#b8d5ea}.markdown{white-space:normal;overflow:auto}.table-scroll{overflow:auto}td,th{padding:6px}textarea{min-width:0}main{min-height:0}article .viz small{display:inline}`;
+article img{display:block;width:min(240px,65vw);height:180px;object-fit:contain;border-radius:10px;margin:6px 0;background:#10212b}#preview img{max-height:85px;max-width:60%;vertical-align:middle;border-radius:8px;margin-right:12px}#preview small{display:block}details{padding:6px 16px;font-size:13px;background:#1b3040}details p{margin:5px 0}details label{display:block;margin:8px 0}summary{color:#b8d5ea}.markdown{white-space:normal;overflow:auto}.table-scroll{overflow:auto}td,th{padding:6px}textarea{min-width:0}main{min-height:0}article .viz small{display:inline}`;
 // No URL token after initial load, automatic persistence, HTML interpretation, or automatic message retries.
 export const script=`
 const el=id=>document.getElementById(id), log=el('log'), draft=document.querySelector('textarea');
@@ -51,22 +51,47 @@ el('file').onchange=async e=>{
 };
 function restore(){if(pending){if(!draft.value)draft.value=pending.text;if(pending.image)preview(pending.image);pending=undefined;}}
 
-function row(role,text,who,id){
+// Fetch only visible thumbnails, never a model-supplied URL or a filesystem path.
+const visible=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    const img=entry.target;
+    if(entry.isIntersecting && img.isConnected && ready && !img.loadingPreview)void loadPreview(img);
+  }
+},{root:log,rootMargin:'200px'});
+async function loadPreview(img){
+  img.loadingPreview=true;
+  try{
+    const response=await fetch('/preview',{method:'POST',headers:{'X-Dolphin-Session':ticket,'X-Preview':img.dataset.preview}});
+    if(!response.ok)throw Error();
+    const blob=await response.blob();if(!img.isConnected)return;
+    const url=URL.createObjectURL(blob);
+    try{img.src=url;await img.decode();}finally{URL.revokeObjectURL(url);}
+    visible.unobserve(img);delete img.dataset.preview;
+  }catch{img.alt='画像を読み込めません。再接続してください';}
+  finally{img.loadingPreview=false;}
+}
+function row(role,text,who,id,images=[],local){
   const a=document.createElement('article'), b=document.createElement('small');
-  a.className=role; b.textContent=who; a.append(b,role==='assistant'&&id?DolphinMobile.answer(id,text):document.createTextNode(text));return a;
+  a.className=role; b.textContent=who; a.append(b);
+  for(const key of images){
+    const img=document.createElement('img');img.alt='添付画像';img.dataset.preview=key;a.append(img);
+  }
+  if(local){const img=document.createElement('img');img.alt='送信中の画像';img.src='data:image/png;base64,'+local;a.append(img);}
+  a.append(role==='assistant'&&id?DolphinMobile.answer(id,text):document.createTextNode(text));return a;
 }
 function render(view){
   const bottom=log.scrollHeight-log.clientHeight-log.scrollTop<90;
   el('label').textContent=view.label;
   DolphinMobile.retain(view.rows.map(r=>r.id));
+  visible.disconnect();
   const nodes=view.rows.map((r,i)=>{
     const existing=log.children[i];
-    if(existing?.rowId===r.id && existing.content===r.text)return existing;
-    const next=row(r.role,r.text,r.role==='user'?(r.mobile?'あなた · スマホ':'あなた · PC'):'Dolphin',r.id);
-    next.rowId=r.id;next.content=r.text;return next;
+    if(existing?.rowId===r.id && existing.content===r.text && existing.images===String(r.images))return existing;
+    const next=row(r.role,r.text,r.role==='user'?(r.mobile?'あなた · スマホ':'あなた · PC'):'Dolphin',r.id,r.images);
+    next.rowId=r.id;next.content=r.text;next.images=String(r.images);return next;
   });
   if(pending && view.rows.some(r=>r.id==='chat:'+pending.key)) pending=undefined;
-  if(pending) nodes.push(row('user',pending.text||'［画像］','あなた · 送信確認中'));
+  if(pending) nodes.push(row('user',pending.text,'あなた · 送信確認中',null,[],pending.image));
   if(view.partial) nodes.push(row('assistant',view.partial,'Dolphin'));
   busy=view.busy||view.waiting;
   el('info').textContent=error||(view.waiting?'PC での確認待ち':busy?'応答中…':'');
@@ -74,6 +99,7 @@ function render(view){
     const old=log.children[i];if(!old)log.append(node);else if(node!==old)old.replaceWith(node);
   });
   while(log.children.length>nodes.length)log.lastChild.remove();
+  log.querySelectorAll('img[data-preview]').forEach(img=>visible.observe(img));
   if(bottom){log.scrollTop=log.scrollHeight;requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);}
   buttons();
 }
@@ -95,7 +121,7 @@ function connect(){
   ws.onclose=e=>{
     if(ws!==socket)return;
     if(e.code===4004){reset();el('retry').textContent='ここで再開';return;}
-    if(e.code===4003){expired=true;ticket='';reset();DolphinMobile.retain([]);log.replaceChildren();preview('');connect();}else lost(ws);
+    if(e.code===4003){expired=true;visible.disconnect();ticket='';reset();DolphinMobile.retain([]);log.replaceChildren();preview('');connect();}else lost(ws);
   };
   function heartbeat(){
     clearTimeout(timer);timer=setTimeout(()=>{
@@ -129,7 +155,7 @@ document.querySelector('form').onsubmit=e=>{
   const text=draft.value.trim(), key=crypto.randomUUID();
   for(let i=0;i<image.length;i+=32768)socket.send(JSON.stringify('png:'+image.slice(i,i+32768)));
   socket.send(JSON.stringify({type:'send',key,text,image:!!image}));pending={key,text,image};preview('');draft.value='';error='';
-  log.append(row('user',text||'［画像］','あなた · 送信確認中'));log.scrollTop=log.scrollHeight;el('info').textContent='送信中…';buttons();
+  log.append(row('user',text,'あなた · 送信確認中',null,[],pending.image));log.scrollTop=log.scrollHeight;el('info').textContent='送信中…';buttons();
 };
 draft.oninput=buttons;el('retry').onclick=connect;
 window.addEventListener('online',connect);window.addEventListener('offline',connect);

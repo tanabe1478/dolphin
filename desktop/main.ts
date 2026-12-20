@@ -116,7 +116,7 @@ async function start() {
       if(!bot || (target.thread && !thread))throw Error('会話が見つかりません。');
       return `${bot.displayName} / ${thread?.title ?? 'ホーム'}`;
     }),
-    read:target=>interact(core=>core.timeline(target.bot,target.thread,()=>'')),
+    read:target=>interact(core=>core.timeline(target.bot,target.thread,thumbnail)),
     async send(target,key,message,active,image){
       await sendChat(target.bot,target.thread,message,key,image?readScreenshots([image]):[],'followUp',active);
       if(!image && message==='/restart')return 'restart' as const;
