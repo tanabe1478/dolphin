@@ -134,7 +134,7 @@ nav .avatar { width: 26px; height: 26px; box-shadow: none }
 .bot-row > span:not(.avatar):not(.count) { min-width: 0 }
 .bot-row small { padding: .05rem 0; color: var(--cyan); font: .72rem/1.35 var(--font-mono) }
 .bot-row small.attention { color: var(--orange) }
-.bot-row .count {
+.run-count, .bot-row .count {
   margin-inline-start: auto;
   min-width: 1.55rem;
   padding: .05rem .4rem;
@@ -652,3 +652,13 @@ details > summary:hover { color: var(--yellow) }
 .team-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px }
 .team-metrics span { padding: 12px; color: var(--text-soft); background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm) }
 .team-metrics b { display: block; font-size: 1.4rem; color: var(--text); font-variant-numeric: tabular-nums }
+.run-reports { padding: .65rem 1rem; margin-bottom: 8px; border: 1px solid var(--border-strong); border-left: 3px solid var(--orange); border-radius: var(--radius-sm); background: var(--surface-soft); overflow-wrap: anywhere }
+.thread > .run-reports { width: min(calc(100% - 28px),56rem); max-height: 28vh; overflow: auto; margin-inline: auto; flex: none }
+.run-reports details { margin-top: 6px }
+.run-reports summary { cursor: pointer; font-size: .9rem }
+.run-reports small { color: var(--text-soft); margin-inline-start: .7rem; font-weight: 400 }
+.run-reports p { white-space: pre-wrap; line-height: 1.6; font-size: .9rem }
+.run-reports button { margin-top: .5rem }
+
+nav .run-count { display: inline-block; margin-inline-start: .4rem; background: var(--orange) }
+@media (width < 720px) { nav .run-count { display: none } }

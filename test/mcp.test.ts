@@ -148,3 +148,30 @@ test('a watch cannot run a tool requiring confirmation or a denied tool', async 
     await expect(mcp.probe('alpha', 'demo', 'lookup', {})).rejects.toThrow('MCP probe denied');
   } finally { await mcp.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test.each(['empty','mismatch','temporary','offline'])('Linear discovery reconnects once without making any tool call: %s', async scenario => {
+  const dir = await mkdtemp(join(tmpdir(), 'dolphin-linear-discovery-'));
+  let connects = 0, calls = 0, closes = 0;
+  const runtime = await loadMcp(dir, () => [{ name: 'dolphin-linear', tools: ['list_issues'], watch: [], connect: async () => {
+    const attempt = ++connects;
+    return {
+      async listTools() {
+        if (scenario === 'offline') throw new Error('sensitive transport detail');
+        if (scenario === 'mismatch') return { tools: [{name: 'other'}] };
+        if (scenario === 'empty' || attempt === 1) return { tools: [] };
+        return { tools: [{ name:'list_issues', inputSchema:{ type:'object' } }] };
+      },
+      async callTool() { calls++; }, async close() { closes++; },
+    } as unknown as import('@modelcontextprotocol/sdk/client/index.js').Client;
+  } }]);
+  try {
+    const query = { server:'dolphin-linear', name:'list_issues' };
+    expect(await runtime.list('demo',undefined,{ ...query, name:'forbidden' })).toEqual([]);
+    expect(connects).toBe(0);
+    if (scenario === 'temporary') expect(await runtime.list('demo',undefined,query)).toMatchObject([{ name:'list_issues' }]);
+    else await expect(runtime.list('demo',undefined,query)).rejects.toThrow(scenario === 'empty' ? '一覧が空' : scenario === 'offline' ? '一覧取得に失敗' : '対象操作がありません');
+    expect(connects).toBe(2);
+    expect(calls).toBe(0);
+  } finally { await runtime.close(); await rm(dir,{recursive:true,force:true}); }
+  expect(closes).toBe(2);
+});

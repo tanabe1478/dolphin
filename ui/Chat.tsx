@@ -1,3 +1,4 @@
+import { RunReports, type Runs } from './RunReports.tsx';
 import { MiniLibrary, Revise } from './MiniApp.tsx';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bridge } from '../desktop/preload.cts';
@@ -85,11 +86,11 @@ function BatchTrace({ bot, job, batch }: { bot: string; job: string; batch: numb
   </details>;
 }
 
-export function Chat({ bot, visible, items, revision, refresh, setActive, activity, setActivity, thread, openThread, bots, showOwner }: {
+export function Chat({ bot, reports, visible, items, revision, refresh, setActive, activity, setActivity, thread, openThread, bots, showOwner }: {
   bots: Bot[]; showOwner: (id: string) => void;
   thread?: NonNullable<Bot['threads']>[number]; openThread: (key?: string) => void;
   activity: boolean; setActivity: (value: boolean) => void;
-  bot: Bot; visible: boolean; items: Items; revision: number; refresh: () => void;
+  bot: Bot; reports: Runs; visible: boolean; items: Items; revision: number; refresh: () => void;
   setActive: (id: string, active: boolean) => void;
 }) {
   const [draft, edit] = useState('');
@@ -263,6 +264,7 @@ export function Chat({ bot, visible, items, revision, refresh, setActive, activi
       </li>}
     </ol>
     </Revise.Provider>
+    <RunReports runs={reports} refresh={refresh}/>
     {top && <JobCard item={top} avatar={owner && <><Avatar bot={owner}/>{owner.id !== bot.id && `${owner.displayName} · `}</>}
       open={() => top.bot === bot.id ? showJobs(top.id) : showOwner(top.bot)}/>}
     <div role="alert">{error}</div><div className="chat-notice" role="status">{notice}</div>

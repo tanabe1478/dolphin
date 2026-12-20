@@ -132,6 +132,35 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
     }
     return client;
   }
+  // Keep retired clients until shutdown: another call might still be writing.
+  const retired = new Set<Client>();
+  async function discover(bot: string, server: Connector, tools: string[], wanted?: string, signal?: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const pending = clientFor(bot,server);
+      const client = await pending;
+      let problem = '一覧取得に失敗しました';
+      try {
+        const entries = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 50; page++) {
+          const response = await client.listTools({ cursor }, { ...options, signal });
+          entries.push(...response.tools);
+          cursor = response.nextCursor;
+          if (!cursor) break;
+        }
+        if (server.name !== 'dolphin-linear' || entries.some(t => tools.includes(t.name) && (!wanted || t.name === wanted))) return entries;
+        problem = !entries.length ? 'サーバーのツール一覧が空です' : '現在の一覧に許可済みの対象操作がありません';
+      } catch (e) {
+        if (server.name !== 'dolphin-linear' || signal?.aborted) throw e;
+      }
+      const key = JSON.stringify([bot,server.name]);
+      if (clients.get(key) === pending) clients.delete(key);
+      retired.add(client);
+      if (attempt) throw new Error('Linear：' + problem + '。MCP → Linear で接続とアクセス権を確認してください。');
+      // Reconnect once for tools/list only. Never repeat tools/call.
+    }
+  }
   async function list(bot: string, signal?: AbortSignal, filter: { server?: string; name?: string; query?: string } = {}, forWatch = false) {
     const result = [];
     const query = filter.query?.trim().toLowerCase();
@@ -141,19 +170,12 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
       if (!tools.length) continue;
       if (filter.server && name !== filter.server) continue;
       if (filter.name && !tools.includes(filter.name)) continue;
-      const client = await clientFor(bot, server);
-      let cursor: string | undefined;
-      for (let page = 0; page < 50; page++) {
-        const response = await client.listTools({ cursor }, { ...options, signal });
-        for (const tool of response.tools) {
-          if (!tools.includes(tool.name) || (filter.name && filter.name !== tool.name)) continue;
-          if (query && !`${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(query)) continue;
-          if (forWatch && (tool.annotations?.readOnlyHint === false || tool.annotations?.destructiveHint === true)) continue;
-          if (forWatch && name === 'aria' && tool.name === 'aria_favorites_list' && tool.annotations?.readOnlyHint !== true) continue;
-          result.push({ server: name, name: tool.name, description: tool.description, inputSchema: tool.inputSchema });
-        }
-        cursor = response.nextCursor;
-        if (!cursor) break;
+      for (const tool of await discover(bot, server, tools, filter.name, signal)) {
+        if (!tools.includes(tool.name) || (filter.name && filter.name !== tool.name)) continue;
+        if (query && !`${tool.name} ${tool.description ?? ''}`.toLowerCase().includes(query)) continue;
+        if (forWatch && (tool.annotations?.readOnlyHint === false || tool.annotations?.destructiveHint === true)) continue;
+        if (forWatch && name === 'aria' && tool.name === 'aria_favorites_list' && tool.annotations?.readOnlyHint !== true) continue;
+        result.push({ server: name, name: tool.name, description: tool.description, inputSchema: tool.inputSchema });
       }
     }
     return result;
@@ -260,6 +282,7 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
       return permitted(bot).length ? tools : [];
     },
     async close() {
+      await Promise.allSettled([...retired].map(async c => c.close()));
       await Promise.allSettled([...clients.values()].map(async client => (await client).close()));
     },
   };

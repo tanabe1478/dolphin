@@ -1,3 +1,4 @@
+import { RunReports, runName, runTime } from './RunReports.tsx';
 import React, { useEffect, useState } from 'react';
 import { needsHelp, reason, tally, verified } from './work.ts';
 import { Team } from './Team.tsx';
@@ -22,10 +23,11 @@ export function Inbox({ items, runs, nameFor, open, bots, refresh }: {
   const history = [
     ...items.filter(i => i.status !== 'pending' && !i.mergedInto).map(i => ({ key: i.id, at: i.at, status: i.status, item: i,
       title: `${i.requestedBy ? nameFor(i.requestedBy) + ' → ' : ''}${nameFor(i.bot)} · ${i.teamId ? 'チーム調査' : i.kind === 'memory' ? '長期記憶' : 'Worker'}`, text: i.text, result: i.result })),
-    ...runs.map(r => ({ key: String(r.submission), at: r.at, status: r.status ?? '', title: `${nameFor(r.bot)} · ${r.rule}`,
+    ...runs.filter(r => !r.unread).map(r => ({ key: String(r.submission), at: r.at, status: r.label, timing: runTime(r), title: `${nameFor(r.bot)} · ${runName(r.rule)}`,
       text: '', result: r.text ?? String(r.reason ?? '') })),
   ].sort((a, b) => b.at - a.at);
   return <section className="panel inbox">
+    <RunReports runs={runs.filter(r => r.unread)} refresh={refresh} nameFor={nameFor}/>
     <Team items={items} bots={bots} open={open} refresh={refresh}/>
     {!!decisions.length && <h2>判断が必要</h2>}
     {decisions.map(i => <div className="decision" key={i.id}>
@@ -43,7 +45,7 @@ export function Inbox({ items, runs, nameFor, open, bots, refresh }: {
     {!history.length && <p>まだ履歴はありません。</p>}
     <ul className="history">{history.map(i => <li key={i.key} data-state={i.status}>
       <span className="badge">{'item' in i && i.status === 'blocked' ? jobLabel(i.item) : labels[i.status] ?? i.status}</span><strong>{i.title}</strong>
-      <small>{new Date(i.at).toLocaleString()}{i.text && ` · ${i.text}`}</small>
+      <small>{'timing' in i ? i.timing : new Date(i.at).toLocaleString()}{i.text && ` · ${i.text}`}</small>
       {'item' in i && !!i.item.total && <><progress aria-label="確認済みの件数" max={i.item.total} value={verified(i.item)}/>
         <small>確認済み {tally(i.item)}</small></>}
       {i.result && <p>{i.result}</p>}

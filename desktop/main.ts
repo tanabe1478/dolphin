@@ -131,7 +131,9 @@ async function start() {
       });
       return true;
     },
-    runs: () => interact(core => core.runs()),
+    runs: (only: unknown) => interact(core => core.runs(z.enum(['all','unread']).optional().parse(only))),
+    acknowledgeRun: (submission: unknown) => interact(core => core.acknowledgeRun(z.int().nonnegative().parse(submission))),
+    checkLinear: (bot: unknown) => useCore(core => core.checkLinear(id.parse(bot))),
     history: (bot: unknown) => interact(core => core.history(id.parse(bot))),
     handoff: async (bot: unknown, key: unknown, target: unknown, batch: unknown) => {
       await interact(core => core.handoff(id.parse(bot), z.uuid().parse(key), id.parse(target), z.int().nonnegative().parse(batch)));
@@ -280,19 +282,26 @@ async function start() {
     let error = '';
     try {
       const { wake, completed } = await interact(async core => {
-        const before = new Set((await core.runs()).filter(r => r.status === 'done').map(r => r.submission));
         const workers = new Map((await core.inbox()).map(i => [i.id, i.log?.length ?? 0]));
         const wake = await core.tick(() => { if (!win.isDestroyed()) win.webContents.send('tick', ''); });
         const completed = [
-          ...(await core.runs()).filter(r => r.status === 'done' && !before.has(r.submission)),
           ...(await core.inbox()).filter(i => (i.log?.length ?? 0) > (workers.get(i.id) ?? 0) && !['partial', 'retry'].includes(i.status)),
         ];
+        const reports = (await core.runs('notify')).filter(r => r.unread);
+        if (reports.length && Notification.isSupported() && !quitting) {
+          const summary = [...Map.groupBy(reports, r => r.label)].map(([label, group]) => `${label} ${group.length}件`).join(' · ');
+          const notice = new Notification({ title: 'Dolphin · 自動実行', body: summary + '。Inbox で確認してください。' });
+          notice.on('click', () => { show(); if (!win.isDestroyed()) win.webContents.send('openInbox'); });
+          notice.on('failed', () => { if (!win.isDestroyed()) win.webContents.send('tick', 'OS通知に失敗しました。Inbox を確認してください。'); });
+          notice.show();
+          await core.markNotified(reports.map(r => r.submission));
+        }
         return { wake, completed };
       }, true);
       if (wake.at !== undefined) delay = Math.max(1000, Math.min(delay, wake.at - Date.now()));
       if (wake.errors) error = `監視エラー: ${wake.errors.join(', ')}`;
       if (completed.length && !win.isFocused() && Notification.isSupported()) {
-        const notice = new Notification({ title: 'Dolphin', body: `仕事・自動実行の報告が ${completed.length} 件あります。` });
+        const notice = new Notification({ title: 'Dolphin', body: `仕事の報告が ${completed.length} 件あります。` });
         notice.on('click', show);
         notice.show();
       }

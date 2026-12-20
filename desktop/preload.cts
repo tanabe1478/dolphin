@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import type { openDolphin, Progress } from '../src/dolphin.ts';
 
 type Core = Awaited<ReturnType<typeof openDolphin>>;
-export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'runs' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
+export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGroup' | 'groupHistory' | 'createThread' | 'timeline' | 'operationDetail' | 'jobTrace' | 'guideJob' | 'stopChat' | 'history' | 'checkLinear' | 'acknowledgeRun' | 'rules' | 'setEnabled' | 'mcpTools' | 'toolRules' | 'memoryHistory' | 'settings' | 'saveSetting' | 'mcpSettings' | 'workspaceSettings' | 'inbox' | 'controlJob' | 'decide' | 'approvalMode'> & {
   minis(action: 'list'|'save'|'remove', input?: string | import('../src/mini.ts').Mini): Promise<import('../src/mini.ts').Entry[]>;
   list(): Promise<Array<Awaited<ReturnType<Core['list']>>[number] & { avatar?: string }>>;
   avatar(bot: string, reset: boolean): Promise<boolean>;
@@ -21,6 +21,8 @@ export type Bridge = Pick<Core, 'handoff' | 'groups' | 'createGroup' | 'postGrou
   changeMcp(...args: Parameters<Core['changeMcp']>): Promise<boolean>;
   chat(id: string, message: string, onProgress: (value: Progress) => void, delivery?: 'steer' | 'followUp', thread?: string): Promise<string>;
   models(): Promise<string[]>;
+  runs(only?: 'all'|'unread'): ReturnType<Core['runs']>;
+  onOpenInbox(callback: () => void): () => void;
   onTick(callback: (error: string) => void): () => void;
 };
 const bridge: Bridge = {
@@ -70,7 +72,14 @@ const bridge: Bridge = {
     try { return await ipcRenderer.invoke('chat', id, message, request, delivery, thread); }
     finally { ipcRenderer.removeListener('progress', listener); }
   },
-  runs: () => ipcRenderer.invoke('runs'),
+  runs: only => ipcRenderer.invoke('runs', only),
+  acknowledgeRun: submission => ipcRenderer.invoke('acknowledgeRun', submission),
+  checkLinear: id => ipcRenderer.invoke('checkLinear', id),
+  onOpenInbox(callback) {
+    const listener = () => callback();
+    ipcRenderer.on('openInbox', listener);
+    return () => { ipcRenderer.removeListener('openInbox', listener); };
+  },
   onTick(callback) {
     const listener = (_: unknown, error: string) => callback(error);
     ipcRenderer.on('tick', listener);

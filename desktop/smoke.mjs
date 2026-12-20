@@ -102,7 +102,7 @@ try {
     await page.getByRole('button', { name: '自動実行', exact: true }).click();
     await page.getByText('まだ設定はありません。').waitFor();
     await page.getByRole('button', { name: 'MCP' }).click();
-    await page.getByRole('button', { name: '接続を確認' }).click();
+    await page.getByRole('button', { name: '接続を確認', exact: true }).click();
     await page.getByText('0 件のツールが利用できます。').waitFor();
     await desktop.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });
     await page.locator('summary').filter({ hasText: 'Google Workspace' }).click();
@@ -145,13 +145,15 @@ try {
     });
     await page.getByRole('button', { name: 'ブラウザで Linear に接続' }).click();
     await page.getByText('OAuth · 読み取り専用 · 1 ツール').waitFor();
-    await page.getByRole('button', { name: '接続を確認' }).click();
+    await page.getByRole('button', { name: 'Linear の接続を確認' }).click();
+    await page.getByText(/自動移行で使用できない操作：get_issue、save_issue/).waitFor();
+    await page.getByRole('button', { name: '接続を確認', exact: true }).click();
     await page.getByText('dolphin-linear / list_issues').waitFor();
     await page.getByRole('radio', { name: 'Linear API キーを利用' }).check();
     await page.getByLabel('Linear API キー（必須）').fill('test-key');
     await page.getByRole('button', { name: 'Linear に接続' }).click();
     await page.getByText('API キー · 読み取り専用 · 1 ツール').waitFor();
-    await page.getByRole('button', { name: '接続を確認' }).click();
+    await page.getByRole('button', { name: '接続を確認', exact: true }).click();
     await page.getByText('dolphin-linear / list_issues').waitFor();
     const approvals = page.getByText('操作ごとの承認（MCP）', { exact: true });
     await approvals.click();
@@ -225,6 +227,10 @@ try {
     await page.locator('nav img.avatar').waitFor({ state: 'detached' });
     const bot = await page.evaluate(async () => (await window.dolphin.list())[0].id);
     await desktop.evaluate(({ ipcMain }, id) => {
+      const run = { bot: id, rule: 'aria-to-linear', scheduledAt: 60000, at: 317*60000, text: '【保留】テスト3件', status: 'done', label:'保留', submission: 37, unread: true };
+      ipcMain.removeHandler('runs'); ipcMain.removeHandler('acknowledgeRun');
+      ipcMain.handle('runs', (_, only) => run.unread || only === 'all' ? [run] : []);
+      ipcMain.handle('acknowledgeRun', (_, key) => { if (key !== 37) throw Error('invalid key'); run.unread = false; });
       const items = [id, 'other'].map(bot => ({ bot, id: bot, kind: 'memory', status: 'pending', text: `candidate-${bot}` }));
       ipcMain.removeHandler('inbox'); ipcMain.removeHandler('decide');
       ipcMain.handle('inbox', () => items);
@@ -234,6 +240,8 @@ try {
       });
     }, bot);
     await page.getByRole('button', { name: /Inbox/ }).click();
+    await page.getByRole('button', { name: /Inbox.*未確認 1/ }).waitFor();
+    await page.getByText(/5時間16分遅れ/).waitFor();
     await page.getByText('チーム調査を依頼').click();
     await page.getByLabel('報告先のホーム').selectOption(bot);
     await page.getByLabel('調査内容').fill('統計の確認');
@@ -243,6 +251,11 @@ try {
     assert.ok(await page.getByRole('button', { name: '共有内容を確認' }).isEnabled());
     await page.getByRole('button', { name: /あおい さん · 承認待ち 1 件を確認/ }).click();
     await page.getByText(`candidate-${bot}`).waitFor();
+    const reports = page.getByRole('region', { name: '未確認の自動実行結果' });
+    await reports.locator('summary').click();
+    await reports.getByText('【保留】テスト3件').waitFor();
+    await reports.getByRole('button', { name: 'この報告を確認済みにする' }).click();
+    await reports.waitFor({ state: 'detached' });
     assert.equal(await page.getByText('candidate-other').count(), 0);
     await page.getByRole('button', { name: '却下' }).click();
     await page.getByLabel('メッセージ').waitFor();

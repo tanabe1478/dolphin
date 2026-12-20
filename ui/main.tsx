@@ -71,14 +71,16 @@ function App() {
       if (stale) return;
       setBots(list); setItems(inbox); setRooms(groups);
       if (!view) setView(list[0]?.id ?? ':new');
-      else if (view === ':inbox') {
-        const history = await api.runs();
-        if (!stale) setRuns(history);
-      }
+      const history = await api.runs(view === ':inbox' ? 'all' : 'unread');
+      if (!stale) setRuns(history);
     }
     load().catch(e => { if (!stale) setError(String(e)); });
     return () => { stale = true; };
   }, [view, revision, panel]);
+  useEffect(() => api.onOpenInbox(() => {
+    setActivity(false); setPanel('チャット'); setView(':inbox'); refresh();
+  }), [refresh]);
+  const unread = runs.filter(r => r.unread);
   const attention = items.filter(i => i.bot === view && needsHelp(i)).length;
   const working = items.some(i => i.status === 'running');
   useEffect(() => {
@@ -114,7 +116,12 @@ function App() {
     <div className="window-titlebar" aria-hidden="true"><span>Dolphin</span></div>
     <nav aria-label="ワークスペース">
       <strong><img className="brand-mark" src={new URL('../assets/dolphin-icon.svg', import.meta.url).href} alt=""/><span className="brand-name">Dolphin</span></strong>
-      {nav(':inbox', counts.size ? `Inbox · 承認待ち ${items.filter(i => i.status === 'pending').length}` : 'Inbox', 'Inbox')}
+      <button type="button" disabled={creating} aria-current={view === ':inbox' ? 'page' : undefined}
+        aria-label={'Inbox' + (counts.size ? ` · 承認待ち ${items.filter(i => i.status === 'pending').length}` : '') + (unread.length ? ` · 未確認 ${unread.length}` : '')}
+        data-compact={unread.length ? `Inbox (${unread.length})` : 'Inbox'} onClick={() => select(':inbox')}>
+        Inbox{counts.size ? ` · 承認待ち ${items.filter(i => i.status === 'pending').length}` : ''}
+        {!!unread.length && <span className="run-count">未確認 {unread.length}</span>}
+      </button>
       <div className="cap">BOTS</div>
       <ul>{bots.map(b => {
         const work = items.filter(i => i.bot === b.id && i.conversation && group(i) !== '終了');
@@ -178,7 +185,7 @@ function App() {
         <button disabled={creating || picking || !models.length} type="submit">Bot を作成</button>
       </form>}
       {bots.flatMap(b => [undefined, ...b.threads ?? []].map(t => <Chat key={`${b.id}:${t?.key ?? ''}`} bot={b} thread={t}
-        visible={b.id === view && panel === 'チャット' && t?.key === selected?.key} items={items} revision={revision}
+        reports={unread.filter(r => r.bot === b.id)} visible={b.id === view && panel === 'チャット' && t?.key === selected?.key} items={items} revision={revision}
         bots={bots} showOwner={id => { openThread(id); setActivity(true); }} openThread={key => openThread(b.id, key)} setActive={setActive} refresh={refresh} activity={activity} setActivity={setActivity}/>))}
     </main>
   </>;

@@ -166,3 +166,39 @@ test.each([true, false])('Aria readiness retries across restarts and admits once
     expect(reply).toHaveBeenCalledTimes(1);
   } finally { clock.mockRestore(); await rm(base, { recursive: true, force: true }); }
 }, 30000);
+
+test('missed schedules for one bot run separately; reporting and notification flags are independent and durable', async () => {
+  const { base, open, write, tick, faux } = await fixture();
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.parse('2030-01-01T05:59:00+09:00');
+  try {
+    clock.mockReturnValue(start);
+    await write('automations.json', ['early','later'].map((id,i) => ({ id, bot:'demo', type:'cron', cron:`0 ${6+i} * * *`, timezone:'Asia/Tokyo', prompt:id })).reverse());
+    await tick();
+    faux.setResponses([fauxAssistantMessage('【保留】接続待ち'),fauxAssistantMessage('【成功】予定を確認')]);
+    const late = start + 5 * 3600000 + 60000;
+    clock.mockReturnValue(late);
+    await tick();
+    let host = await open();
+    try {
+      const pending = await host.runs('notify');
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({ scheduledAt: start+60000, at: late, label: '保留', unread: true });
+      await host.markNotified([pending[0].submission]);
+      expect(await host.runs('notify')).toEqual([]);
+    } finally { await host.close(); }
+    await tick();
+    host = await open();
+    try {
+      const reports = await host.runs('unread');
+      expect(reports.map(r => r.label)).toEqual(['成功','保留']);
+      expect((await host.runs('notify')).map(r => r.rule)).toEqual(['later']);
+      await host.acknowledgeRun(reports[1].submission);
+    } finally { await host.close(); }
+    host = await open();
+    try {
+      expect((await host.runs('unread')).map(r => r.rule)).toEqual(['later']);
+      expect(await host.runs()).toHaveLength(2);
+    } finally { await host.close(); }
+  } finally { clock.mockRestore(); await rm(base,{recursive:true,force:true}); }
+});

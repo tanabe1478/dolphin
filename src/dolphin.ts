@@ -1,3 +1,4 @@
+import { runLabel } from './runReport.ts';
 import { miniInstructions } from './mini.ts';
 import { visualInstructions } from './visual.ts';
 import { documentInstructions, instructions } from 'libre-intelligent-ui';
@@ -317,6 +318,13 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           return text ? [{ role: message.role, text }] : [];
         }));
       },
+      async checkLinear(id: string) {
+        await get(id);
+        const available = await mcp.list(id, undefined, { server: 'dolphin-linear' });
+        const blocked = ['list_issues','get_issue','save_issue'].filter(name => !available.some(t => t.name === name) ||
+          !mcp.rules(id).some(t => t.server === 'dolphin-linear' && t.tool === name && t.mode === 'allow'));
+        return { count: available.length, blocked };
+      },
       async mcpTools(id: string) {
         await get(id);
         return mcp.list(id);
@@ -346,15 +354,32 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         await work.reconcile();
         return true;
       },
-      async runs() {
+      async acknowledgeRun(submission: number) {
+        await root.commit(async tx => {
+          const run = (await tx.doc(AutomationState, root.id)).runs.find(r => r.submission === submission);
+          if (!run) throw new Error('自動実行履歴が見つかりません。');
+          const status = (await tx.submission(run.submission))?.status;
+          if (status === 'placed' || status === 'queued') throw new Error('実行中です。');
+          run.unread = false;
+          run.notifyPending = false;
+        }, ctx);
+      },
+      async markNotified(ids: number[]) {
+        await root.commit(async tx => {
+          for (const r of (await tx.doc(AutomationState, root.id)).runs) if (ids.includes(r.submission)) r.notifyPending = false;
+        }, ctx);
+      },
+      async runs(only: 'all' | 'unread' | 'notify' = 'all') {
         const runs = await root.commit(async tx => {
           const state = await tx.doc(AutomationState, root.id);
-          return Promise.all(state.runs.map(async run => ({ ...run, record: await tx.submission(run.submission) })));
+          return Promise.all(state.runs.filter(r => only === 'all' || (only === 'unread' ? r.unread : r.notifyPending)).map(async run => ({ ...run, record: await tx.submission(run.submission) })));
         }, ctx);
-        return Promise.all(runs.map(async ({ record, ...run }) => ({ ...run, status: record?.status,
-          ...(record?.type === 'input' && record.status === 'done' ? { text: await answerText(record.answer) } : {}),
-          ...(record && 'reason' in record ? { reason: record.reason } : {}),
-        })));
+        return Promise.all(runs.map(async ({ record, ...run }) => {
+          const text = record?.type === 'input' && record.status === 'done' ? await answerText(record.answer) : undefined;
+          const label = runLabel(record?.status, text);
+          return { ...run, status: record?.status, label, text, unread: !!run.unread && label !== '実行中',
+            ...(record && 'reason' in record ? { reason: record.reason } : {}) };
+        }));
       },
       async schedule(id: string, at: number, text: string) {
         if (!Number.isSafeInteger(at) || at < 0 || !text.trim()) throw new Error('日時またはメッセージが不正です。');

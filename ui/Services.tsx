@@ -34,6 +34,14 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
     } catch (e) { setStatus(''); setError(String(e)); }
     finally { setBusy(false); }
   }
+  async function checkLinear() {
+    setBusy(true); setStatus('Linear の操作一覧を照合中…'); setError('');
+    try {
+      const { count, blocked } = await api.checkLinear(bot);
+      setStatus(`Linear：${count} 操作を取得。` + (blocked.length ? `自動移行で使用できない操作：${blocked.join('、')}。接続範囲と操作ごとの承認を確認してください。` : '移行用の3操作を確認しました（読み書きは未実行）。'));
+    } catch (e) { setStatus(''); setError(String(e)); }
+    finally { setBusy(false); }
+  }
   const { google, linear } = connections ?? {};
   return <>
     <h2>サービス連携</h2>
@@ -73,6 +81,7 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
       <div className="service-card">
       <details className={linear && 'connected'}>
         <summary>Linear <span className="badge">{linear ? '接続済み' : '未接続'}</span><small>{linear ? `${linear.method === 'oauth' ? 'OAuth' : 'API キー'} · ${linear.write ? '書き込み可' : '読み取り専用'} · ${linear.tools.length} ツール` : '公式 MCP · OAuth / API キー'}</small><span className="service-action">{linear ? '再接続' : '接続を設定'}</span></summary>
+        {linear && <button type="button" disabled={busy} onClick={() => void checkLinear()}>Linear の接続を確認</button>}
         <form method="post" aria-label="Linear 連携" onSubmit={event => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
