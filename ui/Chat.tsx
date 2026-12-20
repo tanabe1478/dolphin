@@ -83,7 +83,7 @@ function BatchTrace({ bot, job, batch }: { bot: string; job: string; batch: numb
   return <details className="trace" onToggle={e => {
     if (!e.currentTarget.open) { setCalls(undefined); return; }
     if (!calls) api.jobTrace(bot, job, batch).then(setCalls).catch(e => setError(String(e)));
-  }}><summary>この仕事の操作履歴</summary>
+  }}><summary>このタスクの操作履歴</summary>
     {calls?.length ? <Operations calls={calls} bot={bot} source={{ job, batch }}/> : <small>{error || (calls ? 'ツール操作なし' : '読み込み中…')}</small>}
   </details>;
 }
@@ -216,27 +216,27 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
     if (target && shots.length) { setError('画像は通常チャットで送信してください。'); return; }
     follow.current = true; setError(''); setNotice(''); setChoice([]);
     if (target && !directJob) {
-      setTarget(''); setError('対象の仕事の状態が変わったため、送信していません。宛先を確認してください。'); return;
+      setTarget(''); setError('対象のタスクの状態が変わったため、送信していません。宛先を確認してください。'); return;
     }
     if (directJob && job) {
       setChanging(true);
       try {
         await api.guideJob(bot.id, job.id, text); edit(''); setTarget(''); refresh();
-        setNotice('仕事への追加指示を記録しました。実行中の操作は取り消されません。');
+        setNotice('タスクへの追加指示を記録しました。実行中の操作は取り消されません。');
       } catch (e) { setError(String(e)); }
       finally { setChanging(false); }
       return;
     }
     // Explicit, standalone commands only. Never let model output or a tool response operate this control.
-    const command = /^(?:では|じゃあ|それでは)?[、\s]*(?:仕事を|作業を)?(再開|一時停止|キャンセル)(?:して(?:ください)?)?[。！!]?$/u.exec(text)?.[1];
+    const command = /^(?:では|じゃあ|それでは)?[、\s]*(?:タスクを|仕事を|作業を)?(再開|一時停止|キャンセル)(?:して(?:ください)?)?[。！!]?$/u.exec(text)?.[1];
     if (!shots.length && command && jobs.length && !busy) {
       const action = command === '再開' ? 'resume' : command === '一時停止' ? 'pause' : 'cancel';
       const candidates = jobs.filter(i => action === 'resume' ? ['paused','blocked','failed','unverified'].includes(i.status) : ['partial','running','retry','queued'].includes(i.status));
       if (action === 'cancel') { showJobs(); return; }
-      if (action === 'resume' && job) { setNotice('すでに実行中または待機中の仕事があります。「活動」から対象を選んでください。'); return; }
+      if (action === 'resume' && job) { setNotice('すでに実行中または待機中のタスクがあります。「タスク」から対象を選んでください。'); return; }
       if (candidates.length === 1) { edit(''); await change(candidates[0].id, action); return; }
       if (candidates.length && action === 'resume') { setChoice(candidates.map(i => i.id)); edit(''); return; }
-      setNotice('対象の仕事を特定できません。チャットの履歴で状態を確認してください。'); return;
+      setNotice('対象のタスクを特定できません。チャットの履歴で状態を確認してください。'); return;
     }
     if (text === '/restart' && !shots.length) {
       edit('');
@@ -301,7 +301,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
           if (work) return <li className="job-summary" key={work.id}><JobCard item={work} avatar={<Avatar bot={bot}/>} open={() => showJobs(work.id)}/></li>;
         }
         if (m.calls) return <li key={m.id} className="tools"><Operations calls={m.calls} bot={bot.id} source={{ thread: thread?.key }}/></li>;
-        if (m.role === 'event' && !m.job && !m.text.startsWith('仕事の報告')) return <li key={m.id} className="event"><p>{m.text}</p></li>;
+        if (m.role === 'event' && !m.job && !/^(?:タスク|仕事)の報告/.test(m.text)) return <li key={m.id} className="event"><p>{m.text}</p></li>;
         return <Message key={replyKeys.get(m.id) ?? (saved === m ? handoff?.key : m.id)} bot={m.role === 'user' ? undefined : bot} at={m.at}>
           {m.role === 'user' ? <>{m.mobile && <small>スマホから送信</small>}{m.images?.map((url,i) => <img key={i} className="sent-shot" src={url} loading="lazy" alt={`送信した画像 ${i+1}`}/>)}
             {m.text && <p>{m.text}</p>}</> : <MarkdownText>{m.text}</MarkdownText>}
@@ -309,7 +309,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         </Message>;
       })}
       {feed?.pending?.map(i => <Message key={i.id}><small>{i.mode === 'steer' ? '追加指示 · 反映待ち' : '次の応答待ち'}</small><p>{i.text}</p></Message>)}
-      {!!choice.length && <li>どの仕事を再開しますか？（再承認は不要です）
+      {!!choice.length && <li>どのタスクを再開しますか？（再承認は不要です）
         {jobs.filter(i => choice.includes(i.id)).map(i => <p key={i.id}><button disabled={changing} type="button" onClick={() => void change(i.id, 'resume')}>{new Date(i.at).toLocaleString()} · {i.text.slice(0, 100)} を再開</button></p>)}
       </li>}
     </ol>
@@ -325,7 +325,7 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
       {target && <button type="button" className="destination" onClick={() => setTarget('')}>宛先：{directJob ? job.text.slice(0, 32) : '状態が変わりました'} · 通常チャットに戻る ×</button>}
       {!!shots.length && <Screenshots shots={shots} remove={id => setShots(old => old.filter(s => s.id !== id))}/>}
       {pasting && <small role="status">画像を準備中…</small>}
-      <textarea id="message" name="message" rows={1} required={!shots.length} onPaste={paste} aria-label="メッセージ" aria-keyshortcuts="Control+Enter" placeholder={directJob ? 'この仕事に追加指示…' : 'メッセージを入力…    Ctrl + V で画像を貼り付け'} value={draft} readOnly={changing} onChange={e => { draftVersion.current++; edit(e.target.value); }} onKeyDown={e => {
+      <textarea id="message" name="message" rows={1} required={!shots.length} onPaste={paste} aria-label="メッセージ" aria-keyshortcuts="Control+Enter" placeholder={directJob ? 'このタスクに追加指示…' : 'メッセージを入力…    Ctrl + V で画像を貼り付け'} value={draft} readOnly={changing} onChange={e => { draftVersion.current++; edit(e.target.value); }} onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}/>
       <div className="compose-tools"><ModelPicker bot={bot.id} current={`${bot.provider}/${bot.modelId}`} locked={busy} refresh={refresh}/>
@@ -333,16 +333,16 @@ export function Chat({ bot, reports, restartCard, visible, items, revision, refr
         {!busy && !directJob && <ApprovalPicker key={bot.id} bot={bot.id}/>}
         {job && top === job && !target && !busy && !job.stop && <button className="guide-target" disabled={pasting || !!shots.length} type="button" onClick={() => {
           setTarget(job.id); document.getElementById('message')?.focus();
-        }}>仕事に指示</button>}
+        }}>タスクに指示</button>}
         {busy && !directJob && <>
         <button type="button" className="danger" onClick={() => api.stopChat(bot.id, thread?.key).catch(e => setError(String(e)))}>応答を停止</button>{' '}
         <button type="button" disabled={!canSend} onClick={() => void send('followUp')}>次に送る</button>
       </>}</div>
-      <button type="submit" disabled={!canSend}>{directJob ? '仕事に指示' : busy ? '追加指示 ↑' : '送信 ↑'}</button>
+      <button type="submit" disabled={!canSend}>{directJob ? 'タスクに指示' : busy ? '追加指示 ↑' : '送信 ↑'}</button>
     </form>
     </div>
-    {activity && <aside aria-label="活動" className="activity">
-      <div className="activity-head"><b>{bot.displayName}の活動</b><button type="button" onClick={() => setActivity(false)}>閉じる</button></div>
+    {activity && <aside aria-label="タスク" className="activity">
+      <div className="activity-head"><b>{bot.displayName}のタスク</b><button type="button" onClick={() => setActivity(false)}>閉じる</button></div>
       {allApprovals.map(i => {
         const source = bot.threads?.find(t => t.home === i.origin);
         return <button key={i.id} type="button" onClick={() => openThread(source?.key)}>{source?.title ?? 'ホーム'}で承認を確認 · {i.text.slice(0, 32)}</button>;

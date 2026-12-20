@@ -187,6 +187,6 @@ export function connectorStore(base: string) {
 
 async function confirm(win: BrowserWindow, bot: string, service: string, detail: string) {
   const { response } = await dialog.showMessageBox(win, { type: 'question', buttons: ['キャンセル', '許可'], cancelId: 0, defaultId: 0,
-    message: `${bot} に ${service} の利用を許可しますか？`, detail: `自動実行・Worker でも利用可能です。個別の実行確認はありません。取得した情報はモデルにも送信されます。\n${detail}` });
+    message: `${bot} に ${service} の利用を許可しますか？`, detail: `自動実行・タスクでも利用可能です。個別の実行確認はありません。取得した情報はモデルにも送信されます。\n${detail}` });
   return response === 1;
 }

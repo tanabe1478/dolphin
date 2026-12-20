@@ -672,3 +672,12 @@ nav .run-count { display: inline-block; margin-inline-start: .4rem; background: 
 .mobile-settings label, .mobile-settings input, .mobile-settings img { display: block; width: 100%; margin: .5rem 0 }
 .mobile-settings img { max-width: 280px }
 .mobile-settings button { margin: .4rem 0 }
+
+/* Keep task controls and chat history usable in short desktop windows. */
+@media (height <= 600px) {
+  .thread > .work-card { margin-block: 4px; padding-block: 6px; row-gap: 1px }
+  .thread > .chat { padding-block: 6px; row-gap: 4px }
+  .thread > .chat textarea { min-height: 40px }
+  .compose-tools { row-gap: 4px }
+  .compose-tools button { padding-block: 4px; min-height: 32px }
+}

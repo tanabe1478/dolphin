@@ -116,7 +116,7 @@ test('approving a separate job after restart signals the original proposal, laun
     await app.tick(); await app.tick();
     expect(seen.sort()).toEqual(['home', 'worker']);
     expect((await app.inbox())[0]).toMatchObject({ id: item.id, batch: 1, result: 'worker output' });
-    expect((await app.timeline('alpha')).rows.filter(r => r.text.includes('仕事を承認しました'))).toHaveLength(1);
+    expect((await app.timeline('alpha')).rows.filter(r => r.text.includes('タスクを承認しました'))).toHaveLength(1);
   } finally { await app.close(); await f.cleanup(); }
 });
 

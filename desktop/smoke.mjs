@@ -304,16 +304,16 @@ try {
     await page.getByRole('button', { name: '却下' }).click();
     await page.getByLabel('メッセージ').waitFor();
     await page.locator('header').getByRole('button', { name: '設定', exact: true }).waitFor();
-    await page.locator('header').getByRole('button', { name: '活動', exact: true }).waitFor();
+    await page.locator('header').getByRole('button', { name: 'タスク', exact: true }).waitFor();
     await page.getByLabel('提案の承認').selectOption('worker');
-    await page.getByText(/許可済みの外部操作を含む仕事を自動開始/).waitFor();
+    await page.getByText(/許可済みの外部操作を含むタスクを自動開始/).waitFor();
     await page.getByLabel('提案の承認').selectOption('ask');
     await page.getByRole('button', { name: 'Inbox · 承認待ち 1' }).waitFor();
     await desktop.evaluate(({ ipcMain }, id) => {
       const job = { bot: id, kind: 'worker', id: 'job', conversation: 12, at: Date.now(), status: 'partial', text: 'テスト作業',
         receipts: [{ key: 'item-1', done: true, note: '確認済みテスト' }], total: 3 };
       ipcMain.removeHandler('inbox'); ipcMain.removeHandler('controlJob');
-      ipcMain.handle('inbox', () => [job, { ...job, bot: 'other', text: '他の仕事' }]);
+      ipcMain.handle('inbox', () => [job, { ...job, bot: 'other', text: '他のタスク' }]);
       ipcMain.handle('controlJob', (_, bot, key, action) => {
         if (bot !== id || key !== 'job') throw new Error('wrong job');
         job.status = { pause: 'paused', resume: 'queued', cancel: 'cancelled' }[action];
@@ -323,7 +323,7 @@ try {
     await page.getByRole('button', { name: /あおい さん/ }).click();
     await page.locator('.work-card').click();
     await page.locator('summary').filter({ hasText: 'テスト作業' }).waitFor();
-    assert.equal(await page.getByText('他の仕事').count(), 0);
+    assert.equal(await page.getByText('他のタスク').count(), 0);
     assert.equal(await page.locator('.activity').getByRole('progressbar').evaluate(p => p.value / p.max), 1 / 3);
     await page.locator('.activity').getByRole('button', { name: '一時停止' }).click();
     await page.getByRole('button', { name: '照合して再開' }).waitFor();
@@ -331,10 +331,10 @@ try {
     await page.getByRole('button', { name: '照合して再開' }).click();
     await page.getByText('順番待ち', { exact: true }).waitFor();
     await page.getByText('キャンセル', { exact: true }).click();
-    await page.getByRole('button', { name: '仕事をキャンセルする' }).click();
+    await page.getByRole('button', { name: 'タスクをキャンセルする' }).click();
     await page.getByText('キャンセル済み', { exact: true }).waitFor();
     await desktop.evaluate(({ ipcMain }, { id, avatar }) => {
-      const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断した仕事' };
+      const paused = { bot: id, kind: 'worker', id: 'old', conversation: 17, at: Date.now(), phase: 'paused', status: 'paused', text: '中断したタスク' };
       const model = { provider: 'openai-codex', modelId: 'gpt-5.6-sol' };
       const bots = [{ ...model, id, displayName: 'あおい さん' }, { ...model, id: 'second', displayName: 'もう一人', avatar }];
       ipcMain.removeHandler('operationDetail');
@@ -353,7 +353,7 @@ try {
       let answered = false;
       for (const key of ['inbox','list','controlJob','chat','timeline','stopChat']) ipcMain.removeHandler(key);
       ipcMain.handle('list', () => bots);
-      ipcMain.handle('inbox', () => [paused, { ...paused, id: 'archived', mergedInto: paused.id, status: 'cancelled', text: '統合前の仕事' }]);
+      ipcMain.handle('inbox', () => [paused, { ...paused, id: 'archived', mergedInto: paused.id, status: 'cancelled', text: '統合前のタスク' }]);
       ipcMain.handle('controlJob', (_, bot, key, action) => {
         if (bot !== id || key !== 'old' || action !== 'resume') throw new Error('unexpected resume');
         paused.status = 'completed';
@@ -405,7 +405,7 @@ try {
           { id: 'tool', state: 'ok', name: 'bash', input: 'command: •••', ms: 150, result: '応答 13 文字' },
           { id: 'failed', state: 'error', name: 'bash', input: 'command: •••', result: 'エラー' },
         ] },
-        { id: '2', role: 'event', text: paused.status === 'completed' ? '既存の仕事を再開済み' : '一時停止中' },
+        { id: '2', role: 'event', text: paused.status === 'completed' ? '既存のタスクを再開済み' : '一時停止中' },
       ] : answered ? [{ id: replyKey, role: 'user', text: 'すぐ終わる作業' }, { id: '4', role: 'assistant', text: '## 調査結果\n\n別のBotの応答\n\n| 項目 | 結果 |\n|---|---|\n| 接続 | ✅ |\n\n- 復旧済み\n\n`backend_unavailable`' }, { id: '5', role: 'assistant', text: partial + '\n---\n<text>参加者 {n} 人</text>\n```' }] : [] }));
     }, { id: bot, avatar: `data:image/png;base64,${(await readFile(png)).toString('base64')}` });
     await page.getByRole('button', { name: /Inbox/ }).click();
@@ -432,15 +432,15 @@ try {
       });
     }, bot);
     await page.locator('.work-card').click();
-    assert.equal(await page.locator('.activity').getByText('統合前の仕事').count(), 0);
+    assert.equal(await page.locator('.activity').getByText('統合前のタスク').count(), 0);
     await page.getByText('別の Bot に引き継ぐ').click();
     await page.getByLabel('引き継ぎ先').selectOption('second');
     await page.getByRole('button', { name: '引き継いで再開' }).click();
     await page.getByText('もう一人 に引き継ぎました。').waitFor();
     await page.getByRole('button', { name: '閉じる', exact: true }).click();
-    await page.getByLabel('メッセージ').fill('では再開して');
+    await page.getByLabel('メッセージ').fill('タスクを再開して');
     await page.getByRole('button', { name: '送信 ↑' }).click();
-    await page.getByText('既存の仕事を再開済み').waitFor();
+    await page.getByText('既存のタスクを再開済み').waitFor();
     await page.getByLabel('メッセージ').fill('');
     await pasteShot();
     await shotPreview.waitFor();

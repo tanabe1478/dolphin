@@ -170,7 +170,7 @@ function App() {
     </nav>
     <main>
       <header><h1 title={title}>{bot && <Avatar bot={bot}/>}{title}{selected && panel === 'チャット' && ` / ${selected.title}`}</h1>
-      {bot && panel === 'チャット' && <button type="button" className={attention ? 'attention' : 'activity-trigger'} aria-expanded={activity && panel === 'チャット'} onClick={() => { setPanel('チャット'); setActivity(panel !== 'チャット' || !activity); }}>活動{attention ? ` · 要確認 ${attention}` : ''}</button>}
+      {bot && panel === 'チャット' && <button type="button" className={attention ? 'attention' : 'activity-trigger'} aria-expanded={activity && panel === 'チャット'} onClick={() => { setPanel('チャット'); setActivity(panel !== 'チャット' || !activity); }}>タスク{attention ? ` · 要確認 ${attention}` : ''}</button>}
       {bot && <div className="switch" role="group" aria-label="Bot の表示">
         {(panel === 'チャット' ? ['設定'] : ['チャット', '自動実行', 'MCP', '設定']).map(name => <button key={name} type="button"
           aria-pressed={panel === name} onClick={() => { setActivity(false); setPanel(name); }}>{name}</button>)}

@@ -58,7 +58,7 @@ function ToolApprovals({ bot }: { bot: string }) {
   }
   return <details className="settings-card" onToggle={e => { if (e.currentTarget.open) void refresh(); }}>
     <summary>操作ごとの承認（MCP）</summary>
-    <p>このBotの許可済みツールを制限します。「毎回確認」は直接チャットで1回ずつ許可します。定期実行・監視・仕事では実行しません。操作の引数が画面に表示されます。</p>
+    <p>このBotの許可済みツールを制限します。「毎回確認」は直接チャットで1回ずつ許可します。定期実行・監視・タスクでは実行しません。操作の引数が画面に表示されます。</p>
     <label>ツールを絞り込む <input type="search" value={query} onChange={e => setQuery(e.target.value)}/></label>
     <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>再読み込み</button>
     {error && <p role="alert">{error}</p>}

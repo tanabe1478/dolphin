@@ -87,7 +87,7 @@ export async function timeline(harness: Harness, id: ConversationId, toolsOnly =
           const text = message.content.map(c => c.type === 'text' ? c.text : '').join('');
           call.result = message.isError ? 'エラー' : outputSummary(text);
           if (!toolsOnly && message.toolName === 'propose' && !message.isError && /^(承認済み|却下済み)/.test(text)) {
-            const label = call.input.includes('kind: worker') ? '仕事' : '記憶候補';
+            const label = call.input.includes('kind: worker') ? 'タスク' : '記憶候補';
             rows.push({ id: `${key}:decision`, role: 'event', text: `${label}を${text.startsWith('承認') ? '承認しました' : '却下しました'}` });
           }
         }

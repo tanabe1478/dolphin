@@ -45,7 +45,7 @@ export function Services({ bot, name, changed }: { bot: string; name: string; ch
   const { google, linear } = connections ?? {};
   return <>
     <h2>サービス連携</h2>
-    <p>{name} のチャット・自動実行・Worker に適用されます。取得した情報はモデルにも送信されます。</p>
+    <p>{name} のチャット・自動実行・タスクに適用されます。取得した情報はモデルにも送信されます。</p>
     <div role="status">{status}</div><div role="alert">{error}</div>
     {connections && <div className="services">
       <div className="service-card">

@@ -13,7 +13,7 @@ rows.push({id:'chart',role:'assistant',text:'```dolphin-viz\n{"title":"スマホ
 let device;
 const decisions=[];
 const sample=[{section:'inbox',token:'a'.repeat(64),title:'テスト · 長期記憶',at:1,text:'短い回答',detail:'記憶に保存',status:'承認待ち',attention:true,actions:['approve','reject']},
-  {section:'jobs',token:'b'.repeat(64),title:'テスト · 仕事',at:2,text:'調査を再開',detail:'対象は？',status:'保留',attention:true,actions:['resume'],question:true}];
+  {section:'jobs',token:'b'.repeat(64),title:'テスト · タスク',at:2,text:'調査を再開',detail:'対象は？',status:'保留',attention:true,actions:['resume'],question:true}];
 const start=()=>shareChat(origin,{bot:'demo'},'PC / 会話',{
   activity:async input=>{
     if(input.type==='act'){decisions.push(input);return [];}
@@ -108,7 +108,7 @@ try {
   assert.equal(decisions.length,0);
   await page.getByRole('button',{name:'確定：承認'}).click();
   await page.getByText('操作を受け付けました。').waitFor();
-  await page.getByRole('button',{name:'仕事',exact:true}).click();
+  await page.getByRole('button',{name:'タスク',exact:true}).click();
   await page.getByText('調査を再開').waitFor();
   assert.ok(await page.getByRole('button',{name:'再開',exact:true}).isDisabled());
   await page.getByLabel('回答・追加指示').fill('先月のみ');

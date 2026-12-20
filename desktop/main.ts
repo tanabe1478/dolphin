@@ -283,7 +283,7 @@ async function start() {
       const choice = await dialog.showMessageBox(win, {
         type: 'warning', title: 'Dolphin · 操作の承認', defaultId: 0, cancelId: 0,
         buttons: ['キャンセル', '変更する'], message: labels[expected] + ' → ' + labels[rule.mode],
-        detail: JSON.stringify({ bot: target, server: rule.server, tool: rule.tool }) + '\n「許可」は定期実行・仕事でも利用可能です。「毎回確認」はデスクトップの直接チャット以外では実行しません。',
+        detail: JSON.stringify({ bot: target, server: rule.server, tool: rule.tool }) + '\n「許可」は定期実行・タスクでも利用可能です。「毎回確認」はデスクトップの直接チャット以外では実行しません。',
       });
       if (choice.response !== 1) return false;
       await useCore(core => core.changeToolRule(target, rule, expected));
@@ -368,7 +368,7 @@ async function start() {
       if (wake.at !== undefined) delay = Math.max(1000, Math.min(delay, wake.at - Date.now()));
       if (wake.errors) error = `監視エラー: ${wake.errors.join(', ')}`;
       if (completed.length && !win.isFocused() && Notification.isSupported()) {
-        const notice = new Notification({ title: 'Dolphin', body: `仕事の報告が ${completed.length} 件あります。` });
+        const notice = new Notification({ title: 'Dolphin', body: `タスクの報告が ${completed.length} 件あります。` });
         notice.on('click', show);
         notice.show();
       }

@@ -24,7 +24,7 @@ export function Inbox({ items, runs, nameFor, open, bots, refresh }: {
   const decisions = items.filter(i => i.conversation && needsHelp(i));
   const history = [
     ...items.filter(i => i.status !== 'pending' && !i.mergedInto).map(i => ({ key: i.id, at: i.at, status: i.status, item: i,
-      title: `${i.requestedBy ? nameFor(i.requestedBy) + ' → ' : ''}${nameFor(i.bot)} · ${i.teamId ? 'チーム調査' : i.kind === 'memory' ? '長期記憶' : 'Worker'}`, text: i.text, result: i.result })),
+      title: `${i.requestedBy ? nameFor(i.requestedBy) + ' → ' : ''}${nameFor(i.bot)} · ${i.teamId ? 'チーム調査' : i.kind === 'memory' ? '長期記憶' : 'タスク'}`, text: i.text, result: i.result })),
     ...runs.filter(r => !r.unread).map(r => ({ key: String(r.submission), at: r.at, status: r.label, timing: runTime(r), title: `${nameFor(r.bot)} · ${runName(r.rule)}`,
       text: '', result: r.text ?? String(r.reason ?? '') })),
   ].sort((a, b) => b.at - a.at);
@@ -43,7 +43,7 @@ export function Inbox({ items, runs, nameFor, open, bots, refresh }: {
       <b>{nameFor(id)} · 承認待ち {group.length} 件を確認</b>
       <button className="secondary" type="button" aria-label={`${nameFor(id)} · 承認待ち ${group.length} 件を確認 · 開く`} onClick={() => open(group[0])}>開く</button>
     </li>)}</ul>
-    <h2>作業と自動実行</h2>
+    <h2>タスクと自動実行</h2>
     {!history.length && <p>まだ履歴はありません。</p>}
     <ul className="history">{history.map(i => <li key={i.key} data-state={i.status}>
       <span className="badge">{'item' in i && i.status === 'blocked' ? jobLabel(i.item) : labels[i.status] ?? i.status}</span><strong>{i.title}</strong>

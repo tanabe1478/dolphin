@@ -45,7 +45,7 @@ export function Team({ bots, items, open, refresh }: {
     </div>
     <details className="settings-card">
       <summary>チーム調査を依頼</summary>
-      <p>1行につき1件、最大4件。得意分野のキーワードで担当を推薦します。未完了の仕事があるBotは選べません。</p>
+      <p>1行につき1件、最大4件。得意分野のキーワードで担当を推薦します。未完了のタスクがあるBotは選べません。</p>
       <label>報告先のホーム<select disabled={sending} value={owner} onChange={e => setOwner(e.target.value)}>
         <option value="">報告先を選択</option>
         {available.map(b => <option key={b.id} value={b.id}>{b.displayName}</option>)}
@@ -73,11 +73,11 @@ export function Team({ bots, items, open, refresh }: {
       <div role="alert">{error}</div><div role="status">{message}</div>
     </details>
     <details className="settings-card">
-      <summary>全Botの未完了の仕事 · {active.length}件</summary>
+      <summary>全Botの未完了のタスク · {active.length}件</summary>
       <label>担当・依頼元<select value={filter} onChange={e => setFilter(e.target.value)}>
         <option value="">すべてのBot</option>{bots.map(b => <option key={b.id} value={b.id}>{b.displayName}</option>)}
       </select></label>
-      {!visible.length && <p>該当する仕事はありません。</p>}
+      {!visible.length && <p>該当するタスクはありません。</p>}
       {visible.map(i => <div className="team-task" key={i.id}>
         <b>{i.requestedBy && `${names.get(i.requestedBy)} → `}{names.get(i.bot)}{i.delegateName && ` → ${i.delegateName}`}</b>
         <span>{i.status === 'pending' ? '承認待ち' : jobLabel(i)} · {tally(i)}</span>

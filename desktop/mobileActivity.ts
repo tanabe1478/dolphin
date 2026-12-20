@@ -45,8 +45,8 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
       const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
       const effect=memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
         `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
-      add(id,bot,{section:'inbox',title:`${name(bot)} · ${memory?'長期記憶':'仕事の開始'}`,at:item.at,text,status:'承認待ち',attention:true,
-        actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了の仕事があります。別の依頼として開始するには PC で確認してください。':'')},
+      add(id,bot,{section:'inbox',title:`${name(bot)} · ${memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
+        actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')},
         op=>core.decide(bot,id,op==='approve'));
     }else if(item.kind==='worker'&&item.conversation){
       const revision=jobRevision(item);
@@ -57,7 +57,7 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
       const working=['running','queued','partial','retry'].includes(item.status);
       const actions:Operation[]=item.stop?[]:held?['resume','cancel']:working?['guide','pause','cancel']:[];
       const detail=[...questions.map(q=>`回答待ち：${q.note}`),item.pendingCall?'未照合の外部操作があります。再開前に PC で確認してください。':'',item.note,item.result].filter(Boolean).join('\n');
-      add(id,revision,{section:'jobs',title:`${name(bot)} · ${item.research?'調査':'仕事'}`,text,at:item.updated??item.at,
+      add(id,revision,{section:'jobs',title:`${name(bot)} · ${item.research?'調査':'タスク'}`,text,at:item.updated??item.at,
         status:item.stop?'停止処理中':labels[item.status]??item.status,attention:held,question,
         progress:`確認済み ${receipts.filter(r=>r.done).length}${item.total?' / '+item.total:''} 件`,
         actions:detail.length>16000?[]:item.pendingCall?actions.filter(a=>a!=='resume'):actions,detail:detail.length>16000?detail.slice(0,16000)+'… 続きと操作は PC で確認してください。':detail},

@@ -30,10 +30,10 @@ export function inboxTool(inline: boolean, resolveDelegate: (name: string) => Pr
       const decision = await api.readSignal(Decision, 'answer', context);
       if (decision?.kind === 'value') {
         const result = !decision.value.approved ? '却下済み。再申請や実行はしないでください。'
-          : kind === 'worker' ? '承認済み。仕事を受け付けました。再申請は不要です。' : '承認済み。長期記憶に保存しました。';
+          : kind === 'worker' ? '承認済み。タスクを受け付けました。再申請は不要です。' : '承認済み。長期記憶に保存しました。';
         return { output: [{ type: 'text', text: result }] };
       }
-      if (research && (kind !== 'worker' || delegateTo !== undefined)) throw new Error('調査はこのBotの仕事に限定されます。');
+      if (research && (kind !== 'worker' || delegateTo !== undefined)) throw new Error('調査はこのBotのタスクに限定されます。');
       text = text.trim();
       if (!text || text.length > 16000 || (kind === 'memory' && (text.length > 500 || /[\r\n]/.test(text)))) throw new Error('Invalid proposal');
       const id = await api.memo('proposal', randomUUID(), context);
@@ -121,7 +121,7 @@ export function inbox(root: Conversation, harness: Harness, getBot: (id: string)
       } else {
         const action = !approve ? '却下しました' : item.kind === 'worker' ? '承認しました。順番に実行します' : '保存しました';
         await home.admit(tx, { type: 'write', entry: { kind: 'dolphin.event',
-          data: `${item.kind === 'worker' ? '仕事' : '記憶候補'}を${auto ? '自動' : ''}${action} · ${item.text.slice(0, 80)}` } });
+          data: `${item.kind === 'worker' ? 'タスク' : '記憶候補'}を${auto ? '自動' : ''}${action} · ${item.text.slice(0, 80)}` } });
       }
       if (!approve) current.state = 'rejected';
       else if (item.kind === 'memory') current.state = 'saved';

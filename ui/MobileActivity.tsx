@@ -5,7 +5,7 @@ import './mobileActivity.css';
 
 type Response={type:'activity';cards:ActivityCard[];applied:boolean}|{type:'activityError';message:string};
 type Tab='chat'|'inbox'|'jobs';
-const label:Record<Operation,string>={approve:'承認',reject:'却下',read:'確認済みにする',pause:'一時停止',resume:'再開',guide:'追加指示を送る',cancel:'仕事をキャンセル'};
+const label:Record<Operation,string>={approve:'承認',reject:'却下',read:'確認済みにする',pause:'一時停止',resume:'再開',guide:'追加指示を送る',cancel:'タスクをキャンセル'};
 function Card({item,disabled,run}:{item:ActivityCard;disabled:boolean;run:(request:ActivityRequest)=>void}){
   const [text,set]=useState('');
   const [confirm,choose]=useState<Operation|null>(null);
@@ -52,12 +52,12 @@ export function activity(node:HTMLElement,send:(input:ActivityRequest)=>boolean)
     const visible=cards.filter(c=>c.section===tab);
     root.render(<>
       <nav aria-label="画面切替">{(['chat','inbox','jobs'] as const).map(id=><button key={id} aria-pressed={tab===id} onClick={()=>select(id)}>
-        {id==='chat'?'チャット':id==='jobs'?'仕事':waiting?'Inbox •':'Inbox'}</button>)}</nav>
+        {id==='chat'?'チャット':id==='jobs'?'タスク':waiting?'Inbox •':'Inbox'}</button>)}</nav>
       {tab!=='chat'&&<div className="phone-feed" key={tab}>
         <button disabled={busy||!online} onClick={()=>request({type:'activity'})}>更新</button>
         <span role="status">{!online?'再接続待ち':busy?'処理中…':message||`${visible.length} 件`}</span>
-        <small>{tab==='inbox'?'承認待ち・未読の定期実行報告':'判断が必要な仕事を優先して表示'} · 一部のみ表示。全件は PC で確認</small>
-        {!busy&&online&&!message&&!visible.length&&<p>{tab==='inbox'?'表示する承認待ち・未読報告はありません。':'表示する仕事はありません。'}</p>}
+        <small>{tab==='inbox'?'承認待ち・未読の定期実行報告':'判断が必要なタスクを優先して表示'} · 一部のみ表示。全件は PC で確認</small>
+        {!busy&&online&&!message&&!visible.length&&<p>{tab==='inbox'?'表示する承認待ち・未読報告はありません。':'表示するタスクはありません。'}</p>}
         {visible.map(item=><Card key={item.token} item={item} disabled={busy||!online} run={request}/>)}
       </div>}
     </>);

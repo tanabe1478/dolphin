@@ -49,7 +49,7 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
   return <section className="panel jobs">
     <small>停止しても実行済みの外部変更は戻りません。再開前に結果を確認してください。</small>
     <div role="alert">{error}</div><div role="status">{message}</div>
-    {!jobs.length && <p>まだ仕事はありません。</p>}
+    {!jobs.length && <p>まだタスクはありません。</p>}
     {[...Map.groupBy(jobs, group)].map(([section, entries]) => <section key={section}><h3>{section} · {entries.length}</h3>
     <ul>{entries.map(i => {
       const count = verified(i);
@@ -67,7 +67,7 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
         <small>確認済み {count}{i.total ? ` / ${i.total}` : ''} 件 {i.due && ` · 次回予定 ${time(i.due)}`}</small>
         <small>更新 {time(i.updated ?? i.at)}</small>
         {i.note && i.note !== i.result && !needsHelp(i) && <p>{i.note}</p>}
-        {!resumable && !ended && !i.stop && <button type="button" onClick={() => onGuide(i.id)}>この仕事に追加指示</button>}
+        {!resumable && !ended && !i.stop && <button type="button" onClick={() => onGuide(i.id)}>このタスクに追加指示</button>}
         {i.result && (!needsHelp(i) || i.result !== reason(i)) && <p>{i.status === 'running' && '前回の報告：'}{i.result}</p>}
         {!!i.receipts?.length && <details><summary>項目別の進捗</summary>{i.receipts.map(r => <p key={r.key}>{r.done ? '確認済み' : r.decision === 'deferred' ? '保留中' : '途中'} · {r.key} ｜ {r.note}</p>)}</details>}
         {!!i.log?.length && <details><summary>実行履歴 · {i.log.length} 件</summary>{i.log.map(l => <div key={l.batch}><p>{time(l.at)} · {jobLabels[l.phase]}<br/>{l.note}</p>{l.conversation && trace(i, l.batch)}</div>)}</details>}
@@ -78,7 +78,7 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
         </details>}
         {i.status === 'blocked' && i.waitReason === 'connection' && <p>接続が復旧したら、直前の処理結果を照合して再開してください。</p>}
         {i.status === 'blocked' && i.waitReason === 'permission' && <p>必要な許可を確認してください。再開しても権限は変わりません。</p>}
-        {resumable && running && <small>別の仕事が実行中・待機中のため再開できません。</small>}
+        {resumable && running && <small>別のタスクが実行中・待機中のため再開できません。</small>}
         {resumable && !running && !i.stop && <form key={batch} onSubmit={event => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
@@ -106,8 +106,8 @@ export function Jobs({ bot, bots, items, refresh, trace, onGuide }: { bot: strin
               <button type="submit" disabled={busy}>引き継いで再開</button>
             </form>
           </details>}
-          <details><summary>キャンセル</summary><p>この仕事は再開できなくなります。定期実行の設定は変わりません。</p>
-            <button type="button" className="danger" disabled={busy} onClick={() => void control(i.id, 'cancel')}>仕事をキャンセルする</button>
+          <details><summary>キャンセル</summary><p>このタスクは再開できなくなります。定期実行の設定は変わりません。</p>
+            <button type="button" className="danger" disabled={busy} onClick={() => void control(i.id, 'cancel')}>タスクをキャンセルする</button>
           </details>
         </div>}
       </li>;

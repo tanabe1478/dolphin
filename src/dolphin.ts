@@ -171,7 +171,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
     async function jobConversation(bot: string, id: string, batch?: number) {
       const job = (await harness.snapshot(Inbox, root.id, ctx))?.items.find(i => i.bot === bot && i.id === id && i.kind === 'worker');
       const conversation = batch === undefined ? job?.conversation : job?.log?.find(l => l.batch === batch)?.conversation;
-      if (!conversation) throw new Error('仕事の履歴が見つかりません。');
+      if (!conversation) throw new Error('タスクの履歴が見つかりません。');
       return conversation;
     }
     return {
@@ -195,7 +195,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
             const bot = catalog.find(b => b.id === id);
             if (!bot || (bot.displayName ?? bot.id) !== name) throw new Error('Botの登録内容が変わりました。確認してください。');
             if (items.some(i => unfinished(i, id) || (i.kind === 'worker' && i.state === 'pending' && (i.bot === id || i.delegateTo === id))))
-              throw new Error(name + ' に未完了の仕事があります。');
+              throw new Error(name + ' に未完了のタスクがあります。');
             return bot;
           };
           const owner = resolve(plan.owner, plan.ownerName);

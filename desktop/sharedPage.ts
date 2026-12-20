@@ -8,7 +8,7 @@ export const html=`<!doctype html><html lang="ja"><meta charset="utf-8">
 <div id="preview" hidden><img alt="送信前の画像"><button id="remove" type="button">削除</button><small>送信するとモデルに共有し、履歴に保存します。</small></div>
 <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <form><button type="button" id="attach" aria-label="画像を添付">＋</button><textarea maxlength="8000" rows="1" aria-label="メッセージ" placeholder="メッセージを入力"></textarea><button id="send" disabled>送信</button></form>
-<small>PC と同じ会話・ツール権限 · 記憶・仕事の承認は Inbox へ</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
+<small>PC と同じ会話・ツール権限 · 記憶・タスクの承認は Inbox へ</small></footer><script src="/mobile.js"></script><script src="/chat.js"></script></html>`;
 export const css=`*{box-sizing:border-box}body{margin:auto;background:#111b23;color:#eff5f7;font:16px/1.55 system-ui;display:flex;flex-direction:column;height:100dvh;max-width:720px}
 #rooms{margin:6px 14px;padding:10px;color:inherit;background:#16232f;border:1px solid #436077;border-radius:10px;font:inherit;min-width:0}header,form{display:flex;align-items:center;gap:10px;justify-content:space-between}header,footer{padding:14px 16px;background:#16232f}header div{min-width:0}h1{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
 small{font-size:12px;color:#9db5c7}header small{color:#67e8cc;letter-spacing:.12em}main{overflow:auto;flex:1;padding:16px;overflow-wrap:anywhere}

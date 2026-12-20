@@ -21,7 +21,7 @@ Dolphin のUIは、実装とFigmaを次の役割に分けて管理します。
 ## Current coverage
 
 - Foundations: CSS由来の18色、UI/等幅書体、角丸、影
-- Components: タイトルバー、サイドバー、ナビゲーション、アバター、ボタン、入力、切り替え、メッセージ、操作履歴、Markdown、仕事カード、ワークスペース、サービス接続、ツール、活動表示、設定トグル
+- Components: タイトルバー、サイドバー、ナビゲーション、アバター、ボタン、入力、切り替え、メッセージ、操作履歴、Markdown、タスクカード、ワークスペース、サービス接続、ツール、活動表示、設定トグル
 - Screens: `Desktop / Chat`（1060×760）、`Compact / Chat`（700×520）、`Desktop / Inbox`、`Desktop / Bot Settings`、`Desktop / MCP`、`Desktop / Activity`、`Desktop / App Settings`（デスクトップ画面は各1060×760）
 - Saved versions: `Initial foundation`、`Core components v1`、`Chat screens v1`、`Supporting screens v1`（各段階の変更前バージョンも保存）
 

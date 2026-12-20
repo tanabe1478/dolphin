@@ -134,10 +134,10 @@ try {
         });
       });
       await page.locator('.work-card').click();
-      await page.getByRole('button', { name: 'この仕事に追加指示' }).click();
+      await page.getByRole('button', { name: 'このタスクに追加指示' }).click();
       await page.getByLabel('メッセージ').fill('表で報告して');
-      await page.getByRole('button', { name: '仕事に指示', exact: true }).click();
-      await page.getByText(/仕事への追加指示を記録しました/).waitFor();
+      await page.getByRole('button', { name: 'タスクに指示', exact: true }).click();
+      await page.getByText(/タスクへの追加指示を記録しました/).waitFor();
     }
     if (snapshot.inbox[0].status === 'blocked') {
       await page.locator('nav').getByText(/判断が必要/).waitFor();
