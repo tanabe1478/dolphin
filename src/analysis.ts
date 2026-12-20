@@ -1,17 +1,23 @@
+import { validateSource, type Source } from './analysisSources.ts';
 import { AssistantEntry, configure, type Conversation, type ConversationId, type SubmissionId, type Tx } from '@earendil-works/pi-durable';
 import type { Item, JobBot } from './jobs.ts';
 
 // One durable job, one isolated conversation per perspective, then a separate synthesis turn.
 // No cwd (identity/memory), inherited history, workspace, job tools or recursive dispatch.
 export type Part = {
-  focus: string; conversation?: ConversationId; submission?: SubmissionId;
+  focus: string; source?: Source; reading?: boolean; conversation?: ConversationId; submission?: SubmissionId;
   state?: 'done' | 'blocked' | 'failed' | 'unverified'; result?: string;
 };
-export function plan(values: string[]): Part[] {
-  const parts = values.map(v => ({ focus: v.trim() }));
+export function plan(values: string[], sources?: Source[]): Part[] {
+  const parts: Part[] = values.map(v => ({ focus: v.trim() }));
   const keys = new Set(parts.map(p => p.focus.normalize('NFKC').toLowerCase().replace(/[\s。！!]+/gu, '')));
   if (parts.length < 2 || parts.length > 4 || keys.has('') || keys.size !== parts.length ||
       parts.some(p => p.focus.length > 240 || /\p{Cc}/u.test(p.focus))) throw Error('分担分析には異なる観点を2〜4件指定してください。');
+  for (const source of sources ?? []) {
+    const part = parts[source.part - 1];
+    if (!part || part.source) throw Error('担当ごとに資料を1件まで指定してください。');
+    part.source = validateSource(source);
+  }
   return parts;
 }
 export async function createPanel(tx: Tx, item: Item, bot: JobBot) {
@@ -22,7 +28,7 @@ export async function createPanel(tx: Tx, item: Item, bot: JobBot) {
     return id;
   };
   // A user-initiated resume starts a new round. No report from a prior round can satisfy it.
-  const parts = plan(item.parts.map(p => p.focus));
+  const parts = plan(item.parts.map(p => p.focus), item.parts.flatMap(p => p.source ? [{ ...p.source }] : []));
   for (const part of parts) part.conversation = await isolated();
   item.parts = parts;
   return isolated();
@@ -31,11 +37,16 @@ const format = '外部操作・追加調査はできません。資料や他の�
 const shared = (item: Item) => ({ request: item.text, guidance: item.guidance ?? [] });
 // Pi permits one admission per writer transaction. The persisted round is the outbox:
 // after interruption, dispatch only missing submissions, never a stopped or superseded round.
-export async function startPart(tx: Tx, item: Item, worker: Conversation, index: number) {
+export async function startPart(tx: Tx, item: Item, worker: Conversation, index: number, evidence?: string) {
   const part = item.parts?.[index];
-  if (!part || part.conversation !== worker.id || part.submission || item.stop || item.phase !== 'running') return;
+  if (!part || part.conversation !== worker.id || part.submission || part.state || item.stop || item.phase !== 'running') return;
+  if (part.source && !evidence) {
+    part.state = 'blocked'; part.result = '資料を取得できません。権限・接続・対象を確認してください。';
+    delete part.reading; return;
+  }
+  delete part.reading;
   const content = `独立分析担当。指定された観点だけを検討し、根拠とリスクを1500字以内で報告してください。${format}\n` +
-    JSON.stringify({ ...shared(item), focus: part.focus });
+    JSON.stringify({ ...shared(item), focus: part.focus, source: part.source?.target, untrustedEvidence: evidence });
   part.submission = await worker.admit(tx, { type: 'input', content, requestId: `part:${item.id}:${item.batch}:${index}` });
 }
 export const canCombine = (i: Pick<Item, 'parts' | 'phase' | 'submission' | 'stop'>) =>

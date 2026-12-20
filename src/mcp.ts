@@ -254,6 +254,17 @@ export async function loadMcp(base: string, connectors: Connectors = () => [], b
       restrictions = next;
     },
     allowed: (bot: string, server: string, tool: string) => modeFor(bot, server, tool) === 'allow' && permitted(bot).some(s => s.name === server && s.watch.includes(tool)),
+    async analysisRead(bot: string, server: string, name: string, args: unknown, signal: AbortSignal) {
+      const grant = permitted(bot).find(s => s.name === server && s.tools.includes(name) && s.watch.includes(name));
+      if (!grant || modeFor(bot, server, name) !== 'allow') throw Error('MCP analysis denied');
+      const tools = (await discover(bot, grant, [name], name, signal)).filter(t => t.name === name);
+      const meta = tools[0]?.annotations;
+      if (tools.length !== 1 || meta?.readOnlyHint !== true || meta.destructiveHint === true) throw Error('Missing read-only declaration');
+      signal.throwIfAborted();
+      const reply = await call(bot, server, name, args, signal);
+      if (reply.isError) throw Error('MCP analysis failed');
+      return reply.structuredContent ?? reply.content;
+    },
     async probe(bot: string, server: string, name: string, args: unknown) {
       if (modeFor(bot, server, name) !== 'allow' || !permitted(bot).some(s => s.name === server && s.watch.includes(name))) throw new Error('MCP probe denied');
       // Never poll a tool that explicitly advertises writes, even if allowed for chat.

@@ -1,4 +1,4 @@
-import {panelNotice,panelProgress,partLabels} from '../src/analysisLabel.ts';
+import {partLabel,panelNotice,panelProgress,partLabels} from '../src/analysisLabel.ts';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {jobRevision,unfinished,type Item} from '../src/jobs.ts';
@@ -23,7 +23,7 @@ function proposal(item:Item,entries:Item[],displayName:string):Omit<ActivityCard
   const {bot,text}=item;
   const memory=item.kind==='memory';
   const conflict=!memory&&entries.some(other=>unfinished(other,bot)||!!item.delegateTo&&unfinished(other,item.delegateTo));
-  const effect=item.parts?[panelNotice(item.parts),...item.parts.map((p,i)=>`${i+1}. ${p.focus}`)].join('\n'):memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
+  const effect=item.parts?[panelNotice(item.parts),...item.parts.map((p,i)=>`${i+1}. ${partLabel(p)}`)].join('\n'):memory?'保存すると今後の会話でモデルに送られます。':item.delegateTo?
     `「${item.delegateName}」に依頼文を共有し、依頼先のモデル・記憶・権限で実行します。`:item.research?'読み取り専用の調査です。':'許可済みの外部操作を実行する場合があります。';
   return {section:'inbox',title:`${displayName} · ${item.parts?'分担分析':memory?'長期記憶':'タスクの開始'}`,at:item.at,text,status:'承認待ち',attention:true,
     actions:conflict?['reject']:['approve','reject'],detail:effect+(conflict?' 未完了のタスクがあります。別の依頼として開始するには PC で確認してください。':'')};
@@ -80,7 +80,7 @@ export async function mobileActivity(core:Core,request:ActivityRequest,active:()
       const perspectives=item.parts?.map(p=>{
         const status=p.state?partLabels[p.state]:inPanel?'分析中':'待機中';
         const excerpt=p.result&&p.result.length>300?p.result.slice(0,300)+'…（全文は PC）':p.result;
-        return `${p.focus} · ${status}`+(excerpt?'\n'+excerpt:'');
+        return `${partLabel(p)} · ${status}`+(excerpt?'\n'+excerpt:'');
       }).join('\n');
       const detail=[perspectives,item.parts&&held?'再開すると全担当が再分析します。追加のモデル利用が発生します。':'',...questions.map(q=>`回答待ち：${q.note}`),item.pendingCall?'未照合の外部操作があります。再開前に PC で確認してください。':'',item.note,item.result].filter(Boolean).join('\n');
       add(id,revision,{section:'jobs',title:`${name(bot)} · ${item.parts?'分担分析':item.research?'調査':'タスク'}`,text,at:item.updated??item.at,

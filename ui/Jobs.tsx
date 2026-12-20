@@ -1,4 +1,4 @@
-import { panelProgress, partLabels } from '../src/analysisLabel.ts';
+import { partLabel, panelProgress, partLabels } from '../src/analysisLabel.ts';
 import React, { useState } from 'react';
 import { byPriority, group, needsHelp, reason, tally, verified, type Work } from './work.ts';
 import type { Items } from './Inbox.tsx';
@@ -18,7 +18,7 @@ export function Perspectives({ item }: { item: Work }) {
   return <details className="perspectives">
     <summary>{panelProgress(item)} · 内訳</summary>
     {item.parts.map(p => <div key={p.focus}>
-      <b>{p.focus}</b> · {p.state ? partLabels[p.state] : item.status === 'running' ? '分析中' : '待機中'}
+      <b>{partLabel(p)}</b> · {p.state ? partLabels[p.state] : item.status === 'running' ? '分析中' : '待機中'}
       {p.result && <p>{p.result}</p>}
     </div>)}
   </details>;

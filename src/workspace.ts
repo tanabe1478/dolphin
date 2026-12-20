@@ -180,6 +180,17 @@ export async function loadWorkspace(base: string) {
   }
   const tools = [createReadTool(), createEditTool(), createWriteTool(), createBashTool(), searchTool('ls'), searchTool('find'), searchTool('grep')].map(guard);
   return {
+    async analysisText(bot: string, path: string) {
+      const grant = grants.get(bot);
+      if (!grant?.background.has('read') || !(grant.env instanceof ScopedEnv)) throw Error('Background file read denied');
+      const handle = await open(await grant.env.check(path), 'r');
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.nlink !== 1 || info.size > 512 * 1024) throw Error('Unsupported file');
+        const { buffer, bytesRead } = await handle.read({ length: 40000, buffer: Buffer.alloc(40000) });
+        return buffer.subarray(0, bytesRead).toString('utf8');
+      } finally { await handle.close(); }
+    },
     settings(bot: string) {
       const current = Object.hasOwn(bots, bot) ? bots[bot] : null;
       return { version, policy: current, unavailable: !!current && !grants.has(bot) };

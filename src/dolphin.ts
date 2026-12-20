@@ -1,3 +1,4 @@
+import { sourceReader } from './analysisSources.ts';
 import { restartTool, type RequestRestart } from './restart.ts';
 import { runLabel } from './runReport.ts';
 import { miniInstructions } from './mini.ts';
@@ -174,7 +175,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
         return [...readers, jobs.status, jobs.update];
       }
       return [...mcp.bind(bot, conversation, true), ...workspace.bind(bot, conversation, true), jobs.status, jobs.update];
-    }, answerText);
+    }, answerText, sourceReader(workspace, mcp));
     async function jobConversation(bot: string, id: string, batch?: number) {
       const job = (await harness.snapshot(Inbox, root.id, ctx))?.items.find(i => i.bot === bot && i.id === id && i.kind === 'worker');
       const conversation = batch === undefined ? job?.conversation : job?.log?.find(l => l.batch === batch)?.conversation;
@@ -262,7 +263,7 @@ export async function openDolphin(directory: string, models: Models, mode: 'inte
           if(!items.some(i=>i.state==='pending'&&!i.autoFor||i.parts&&i.phase==='running'))return [];
           return items.filter(i=>!i.mergedInto&&(i.state==='pending'?!i.autoFor:unfinished(i,i.bot))).map(i=>({
             id:i.id,bot:i.bot,origin:i.origin,at:i.at,text:i.text,kind:i.kind,state:i.state,approvalTask:i.approvalTask,
-            parts:i.parts?.map(({focus,state})=>({focus,state})),submission:i.submission,
+            parts:i.parts?.map(({focus,state,source})=>({focus,state,source:source?{...source}:undefined})),submission:i.submission,
             delegateTo:i.delegateTo,delegateName:i.delegateName,research:i.research,requestedBy:i.requestedBy,conversation:i.conversation,phase:i.phase,
           }));
         },ctx);
